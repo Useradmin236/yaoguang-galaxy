@@ -3,7 +3,7 @@
 // live body inspector & mass-induced self-collapse, Star x Star supernovae + newborn remnants,
 // Star x BH real stellar TDE (no bounce wall), BH x BH gravitational-wave ringdown merger,
 // NS x NS kilonova, Roche planetary TDE, molten merger, hypervelocity shatter, and clean Observatory exit.
-const { chromium } = require('@playwright/test');
+const chromium = require('./browser.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');

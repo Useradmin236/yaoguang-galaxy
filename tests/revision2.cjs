@@ -1,6 +1,6 @@
 const BASE=process.env.PREVIEW_URL||'http://127.0.0.1:43178';
 
-const {chromium}=require('@playwright/test');const assert=require('node:assert/strict');const fs=require('node:fs');const {PNG}=require('pngjs');
+const chromium = require('./browser.cjs');const assert=require('node:assert/strict');const fs=require('node:fs');const {PNG}=require('pngjs');
 (async()=>{
  const browser=await chromium.launch({headless:true,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
  try{

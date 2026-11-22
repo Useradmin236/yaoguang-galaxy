@@ -53,3 +53,9 @@ Python 素材工具需要 Pillow。生成中文对比图前，将 `PREVIEW_FONT`
 `bake-worlds.cjs` 生成六颗行星的原创球面地图，`bake-nebula.cjs` 生成背景，`refine-clouds.py` 重映射云图，`optimize-textures.py` 生成运行时 WebP。修改源图后需要重新执行相关生成器并更新预览。
 
 保留素材原始署名与许可；云图和环系的衍生资产继续遵守对应来源的许可。
+
+## 下一轮分阶段施工
+
+施工与验收依据为 [NEXT-ITERATION-BLUEPRINT.md](NEXT-ITERATION-BLUEPRINT.md)，接续点见 [ITERATION-HANDOFF.md](ITERATION-HANDOFF.md)。Stage 1 已拆分 `sandbox-utils.js`（单位与数值）、`sandbox-physics.js`（互引、扫掠碰撞几何）及 `sandbox-ui.js`（面板结构），继续保持原生 ESM。
+
+浏览器回归优先使用 Playwright 指定的 Chromium；版本缓存不同且已有 Chromium 时，`tests/browser.cjs` 复用本机缓存，也可通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 明确指定。无需改用户日常浏览器配置。`npm test -- --observatory` 仅运行母站回归。

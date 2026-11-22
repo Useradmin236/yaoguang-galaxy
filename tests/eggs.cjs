@@ -68,7 +68,7 @@ async function logicChecks(){
 }
 
 async function browserChecks(){
- const {chromium}=require('@playwright/test');
+ const chromium = require('./browser.cjs');
  const {DISCOVERY_STORAGE_KEY}=await load('discoveries.js');
  const BASE=(process.env.PREVIEW_URL||process.env.ALKAID_TEST_URL||'http://127.0.0.1:43178').replace(/\/$/,'');
  const OUT=path.resolve(__dirname,'../artifacts/eggs-20261007');fs.mkdirSync(OUT,{recursive:true});

@@ -1,7 +1,7 @@
 const BASE=process.env.PREVIEW_URL||'http://127.0.0.1:43178';
 // Catches accidental fly-on-select, incorrect physical periods, and dead controls.
 
-const {chromium}=require('@playwright/test');
+const chromium = require('./browser.cjs');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 (async()=>{

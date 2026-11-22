@@ -1,6 +1,6 @@
 // Real scene + pointer navigation regression for the September 24 feedback.
 
-const {chromium}=require('@playwright/test');
+const chromium = require('./browser.cjs');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');

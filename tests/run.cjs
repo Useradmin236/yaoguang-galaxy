@@ -30,6 +30,7 @@ function run(file,args,env){return new Promise((resolve,reject)=>{
   }
   if(!ready)throw Error('Preview server failed to start');
   for(const [file,args] of [['discoveries.cjs',[]],['eggs.cjs',['--browser']],['extended.cjs',[]],['revision2.cjs',[]],['sky-navigation.cjs',[]],['looks.cjs',[]],['gallery.cjs',[]],['cosmic.cjs',[]],['sandbox.cjs',[]]]){
+   if(process.argv.includes('--observatory')&&file==='sandbox.cjs')continue;
    await run(path.join('tests',file),args,env);
   }
   console.log('PASS all public demo checks');

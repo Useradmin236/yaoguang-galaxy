@@ -27,11 +27,11 @@ export const SINGULARITY = Object.freeze({
  type: '远距双星暗伴体 · 克尔黑洞',
  service: '深空奇点',
  color: '#d8b48a',
- au: 185,
+ au: 1480,
  hillAu: 88.6,
- orbit: 86,
- anchor: Object.freeze([-82, 12, 16]),
- elevation: 12,
+ orbit: 650,
+ anchor: Object.freeze([-580, 70, -290]),
+ elevation: 70,
  radius: 2.1,
  phase: 2.70,
  period: 2400,
@@ -40,7 +40,7 @@ export const SINGULARITY = Object.freeze({
  massSolar: 12.4,
  schwarzschildKm: 36.6,
  spin: 0.92,
- description: '众水所归，光亦折返。它是一颗游弋于百余天文单位外的深空暗伴体——常态下位于瑶光希尔稳定界之外，仅牵引外缘星际微尘坠入吸积盘；一旦逼近临界距离，其引力将直接拖拽母恒星并撕裂六条行星轨道。'
+ description: '众水所归，光亦折返。它是一颗游弋于千余天文单位外的深空暗伴体——常态下位于瑶光希尔稳定界之外，仅牵引外缘星际微尘坠入吸积盘；一旦逼近临界距离，其引力将直接拖拽母恒星并撕裂六条行星轨道。'
 });
 
 export const COSMIC_STORIES = Object.freeze({
@@ -53,8 +53,8 @@ export const COSMIC_TIMING = Object.freeze({
  gravityDuration: 34,
  gravityApproachEnd: 6.5,
  gravityRewindStart: 27.5,
- ambientFirstDelay: 120,
- ambientInterval: 185
+ ambientFirstDelay: 1200,
+ ambientInterval: 900
 });
 
 function lookTone(LOOK) {
@@ -1578,7 +1578,7 @@ export function createCosmicEvents({
   ) {
    nextAmbient = effectTime + COSMIC_TIMING.ambientInterval;
    ambientToggle++;
-   start('supernova');
+   if (rand() < 0.04) start('supernova');
   }
 
   if (queued && !transitioning && !hold && mode === 'system') {

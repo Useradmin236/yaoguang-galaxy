@@ -79,7 +79,7 @@ async function logicChecks(){
 }
 
 async function browserChecks(){
- const {chromium}=require('@playwright/test');
+ const chromium = require('./browser.cjs');
  const browser=await chromium.launch({headless:true,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
  const artifacts=path.resolve(__dirname,'../artifacts/discoveries');fs.mkdirSync(artifacts,{recursive:true});
  const errors=[];

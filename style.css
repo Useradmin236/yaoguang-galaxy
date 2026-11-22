@@ -295,3 +295,8 @@ header,footer,.view-meta,#labels{transition:opacity var(--ui-slow) var(--ui-ease
  #play-panel .switch-pill{font-size:10px;padding:0 4px;gap:4px}
 }
 @media(prefers-reduced-motion:reduce){.cosmic-actions button:hover,#play-panel input[type=range]:hover::-webkit-slider-thumb{transform:none}}
+/* Quiet observatory controls: one narrow column, experiments in their own space. */
+#play-panel{right:24px;width:340px;bottom:138px;max-height:calc(100svh - 236px);background:rgba(6,14,25,.95)}
+.lab-grid{display:block}.lab-col{gap:0}.lab-card{padding:11px 0;border:0;border-radius:0;background:none;box-shadow:none}.lab-col+.lab-col{border-top:1px solid var(--line)}
+.lab-kicker{display:none}.lab-head .play-intro{font-size:11px}.evolution-entry{width:100%;margin-top:12px;padding:12px 0;background:none;border:0;border-top:1px solid var(--line-strong);text-align:left;color:var(--ink);cursor:pointer;display:flex;justify-content:space-between;gap:8px;align-items:center}.evolution-entry span{font:400 14px Yaoguang,SimSun,serif}.evolution-entry small{font-size:10px;color:var(--muted)}.evolution-entry:hover{color:var(--accent)}
+@media(max-width:760px){#play-panel{right:12px;left:12px;width:auto;top:82px;bottom:146px;max-height:none}}

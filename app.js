@@ -21,6 +21,8 @@ const state={mode:'system',planet:null,selected:null,moon:null,paused:reduced.ma
 let scene,camera,renderer,controls,transition,ready=false,failed=false,star,corona,starLabel,halo,comet,echo,discoveries,skyEvents,eggs,blackHole,blackHoleLabel,cosmicEvents,sandbox;
 // HDR post chain: scene → bloom → finish (chromatic aberration, grain, vignette) → tone map.
 // `post` flips to false on `?post=0`, missing float render targets, or sustained slow frames.
+let singularityDiscovered=false;
+try{singularityDiscovered=localStorage.getItem('alkaid-deep-singularity')==='1';}catch{}
 let composer=null,bloom=null,finish=null,post=false,frameCount=0,frameCap=0,gpuName='',dust=null;
 const POST_PARAM=new URLSearchParams(location.search).get('post');
 // Opening sequence plays only on a plain first visit to the overview.
@@ -102,7 +104,7 @@ document.body.append(systemMap);
 function updateSystemMap(){
  systemMap.hidden=state.mode==='system';
  if(systemMap.hidden)return;
- const extent=Math.max(...PLANETS.map(p=>p.orbit),SINGULARITY.orbit);
+ const extent=Math.max(...PLANETS.map(p=>p.orbit));
  if(star){
   const sm=systemMap.querySelector('.map-star');
   sm.style.left=Math.max(8,Math.min(92,50+star.position.x/extent*43))+'%';
@@ -115,6 +117,7 @@ function updateSystemMap(){
   systemMap.querySelector(`[data-world="${b.def.id}"]`).setAttribute('aria-current',String(state.planet===b.def.id));
  }
  if(blackHole){
+  for(const el of systemMap.querySelectorAll('[data-singularity]'))el.hidden=!singularityDiscovered;
   const bm=systemMap.querySelector(`i[data-singularity="${SINGULARITY.id}"]`);
   bm.style.left=Math.max(6,Math.min(94,50+blackHole.root.position.x/extent*43))+'%';
   bm.style.top=Math.max(7,Math.min(93,50+blackHole.root.position.z/extent*40))+'%';
@@ -125,6 +128,8 @@ function updateSystemMap(){
 $('nav-toggle').onclick=()=>{const open=$('services').classList.toggle('expanded');$('nav-toggle').setAttribute('aria-expanded',String(open));};
 $('home').onclick=()=>navigate();$('explore').onclick=()=>selectBody('lingxi');
 $('star-info').onclick=()=>selectBody('yaoguang');
+$('star-info').title='长夜守望，叩两次星光。';
+$('star-info').ondblclick=()=>{showCosmicEvent('supernova');$('discovery-note').textContent='观测留痕：长夜中，一颗远星悄然点燃。';try{localStorage.setItem('alkaid-deep-supernova','1');}catch{}};
 $('close-card').onclick=()=>{const id=state.selected||state.planet;navigate();(id==='yaoguang'?$('star-info'):id===SINGULARITY.id?$('play-toggle'):$('planet-nav').querySelector(`[data-id="${id}"]`))?.focus();};
 $('visit').onclick=()=>navigate(state.selected);
 $('back').onclick=()=>navigate(state.mode==='moon'?state.planet:null);
@@ -150,8 +155,10 @@ function updateNear(){nearFrame=0;const close=state.mode!=='system';for(const id
 document.addEventListener('pointermove',e=>{nearX=e.clientX;nearY=e.clientY;if(!nearFrame)nearFrame=requestAnimationFrame(updateNear);},{passive:true});
 window.addEventListener('popstate',()=>readHash());
 function readHash(){const [p,m]=location.hash.slice(1).split('/');if(p==='inspect')navigate(m,null,false,true);else navigate(p,m===undefined?null:Number(m),false);}
-function selectBody(id){navigate(id,null,true,true);}
+function discoverSingularity(){if(singularityDiscovered)return;singularityDiscovered=true;try{localStorage.setItem('alkaid-deep-singularity','1');}catch{}toast('发现深空奇点 · 归墟');$('discovery-note').textContent='观测留痕：千余 AU 外，一束光在暗处折返。';}
+function selectBody(id){if(id===SINGULARITY.id)discoverSingularity();navigate(id,null,true,true);}
 function navigate(id=null,moon=null,push=true,inspect=false){
+ if(id===SINGULARITY.id)discoverSingularity();
  if(id&&sandbox?.active)sandbox.exit();
  const def=id==='yaoguang'?STAR:id===SINGULARITY.id?SINGULARITY:PLANETS.find(p=>p.id===id);if(!def)id=null;
  if(moon!==null&&(!Number.isInteger(moon)||!def?.moons?.[moon]))moon=null;
@@ -290,9 +297,6 @@ function enterSandbox(){
  sandbox.enter(state.time);
 }
 $('enter-sandbox').onclick=()=>enterSandbox();
-$('visit-blackhole').onclick=()=>{if(!$('play-panel').hidden)setLab(false);$('discovery-note').textContent='归墟悬于 185 AU 外的远距深空，处于瑶光希尔稳定界之外；近景可见多普勒聚束与爱因斯坦光子环。';navigate(SINGULARITY.id);};
-$('trigger-supernova').onclick=()=>{showCosmicEvent('supernova');$('discovery-note').textContent='远空超新星在星海深处坍缩，激波壳与赤道星环随 Sedov-Taylor 标度律缓慢铺开。';};
-$('trigger-gravity').onclick=()=>{showCosmicEvent('gravity');$('discovery-note').textContent='归墟切入希尔稳定界：母恒星瑶光被拽偏并拉出洛希瓣物质流，六颗行星实时脱离圆轨向黑洞偏转。';};
 $('sky-event-stop').onclick=()=>{skyEvents?.stop();cosmicEvents?.stop();};
 applySettings();
 
@@ -398,12 +402,12 @@ function moveBodies(){
    time:state.time,
    camera,
    systemFade,
-   orbitsVisible:settings.orbits&&!sandbox?.active,
+   orbitsVisible:false,
    selected:state.selected===SINGULARITY.id,
    gravityBoost:sandbox?.active?sandbox.blackHoleGravityBoost:(cosmicEvents?.gravityIntensity||0),
    positionOverride:sandbox?.active?sandbox.blackHolePosition:(cosmicEvents?.blackHolePosition||null),
    massScale:sandbox?.active?sandbox.blackHoleMassScale:1,
-   suppressAmbientStream:!!sandbox?.active
+   suppressAmbientStream:state.mode!=='singularity'
   });
  }
 }
@@ -418,7 +422,7 @@ function focusCamera(immediate=false){
  if(state.mode==='system'){
   target=new THREE.Vector3(...(mobile()?[0,0,0]:LOOK.systemTarget));position=new THREE.Vector3(...(mobile()?LOOK.mobileCamera:LOOK.systemCamera));
   const extent=Math.max(...PLANETS.map(p=>p.orbit+p.radius*2.5)),originalExtent=Math.max(...PLANETS.map(p=>p.original.orbit+p.radius*2.5));
-  position.sub(target).multiplyScalar(Math.max(1,extent/originalExtent)).add(target);min=95;max=Math.max(400,systemDistance()*1.5);
+  position.sub(target).multiplyScalar(Math.max(1,extent/originalExtent)).add(target);min=95;max=Math.max(1800,systemDistance()*1.5);
  }else if(state.mode==='star'){
   target=new THREE.Vector3(mobile()?0:-4,mobile()?-4:0,0);position=target.clone().add(new THREE.Vector3(15,8,mobile()?66:36));min=13;max=110;
  }else if(state.mode==='singularity'&&blackHole){
@@ -472,7 +476,7 @@ function updateLabels(){
   starLabel.style.left=s.x+'px';starLabel.style.top=(s.y+Math.max(42,starRadius+18))+'px';}
  if(blackHole&&blackHoleLabel){
   const bhAlive=!sandbox?.active||sandbox.blackHoleAlive;
-  const show=bhAlive&&!clean&&state.mode!=='singularity';const bp=projected(blackHole.surface);
+  const show=bhAlive&&!clean&&!!sandbox?.active&&state.mode!=='singularity';const bp=projected(blackHole.surface);
   const foreground=currentBody(),towards=bp.world.clone().sub(camera.position).normalize(),delta=foreground?.root.position.clone().sub(camera.position),along=delta?.dot(towards);
   const occluded=foreground&&along>0&&along<bp.world.distanceTo(camera.position)&&delta.addScaledVector(towards,-along).length()<foreground.def.radius*1.05;
   const bhR=SINGULARITY.radius*2.1/camera.position.distanceTo(blackHole.root.position)*innerHeight/(2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2)));

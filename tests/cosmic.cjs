@@ -1,6 +1,6 @@
 // Verification and visual capture for the deep-space dark companion (Guixu),
 // real gravitational pull on star & planets, supernova remnant, and redesigned Lab & Journal UI.
-const { chromium } = require('@playwright/test');
+const chromium = require('./browser.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -44,7 +44,7 @@ async function browserChecks() {
    const response = await route.fetch();
    await route.fulfill({
     response,
-    body: await response.text() + '\nwindow.__cosmicTest={bodies,scene,camera,star,lightPosition,blackHole,cosmicEvents,dust,finish};'
+    body: await response.text() + '\nwindow.__cosmicTest={bodies,scene,camera,controls,star,lightPosition,blackHole,cosmicEvents,dust,finish};'
    });
   });
   page.on('pageerror', e => report.errors.push(e.message));
@@ -70,8 +70,10 @@ async function browserChecks() {
 
   // 2. Inspect black hole via its scene label: Hill sphere copy + direct gravitational pull action.
   const bhLabel = page.locator('.singularity-label');
-  assert.equal(await bhLabel.isVisible(), true, 'Guixu label must be visible in overview');
-  await bhLabel.click({ force: true });
+  assert.equal(await bhLabel.isVisible(), false, 'deep singularity must have no permanent overview label');
+  assert.ok(await page.evaluate(() => __cosmicTest.blackHole.root.position.length() > 600), 'Guixu must be deep beyond the six planets');
+  await page.evaluate(() => { const {camera,controls,blackHole}=__cosmicTest; controls.target.copy(blackHole.root.position); camera.position.copy(blackHole.root.position).add(new camera.position.constructor(12,6,24)); camera.lookAt(blackHole.root.position); camera.updateMatrixWorld(); });
+  await page.locator('canvas').first().click({position:{x:720,y:480}});
   assert.equal(await page.evaluate(() => observatory.mode), 'system');
   assert.equal(await page.locator('#title').textContent(), '归墟');
   assert.ok((await page.locator('#portrait').getAttribute('src')).startsWith('data:image/'));
@@ -102,7 +104,8 @@ async function browserChecks() {
   await page.locator('#play-toggle').click();
   await page.waitForTimeout(250);
   const labBox = await page.locator('#play-panel').boundingBox();
-  assert.ok(labBox.width >= 500, `expected wide dual-column lab console, got width=${labBox.width}`);
+  assert.ok(labBox.width <= 360, `expected restrained observatory controls, got width=${labBox.width}`);
+  assert.equal(await page.locator('#visit-blackhole,#trigger-gravity,#trigger-supernova').count(),0);
   await shot('04-lab-panel-redesign');
   await page.locator('#play-close').click();
   mark('redesigned dual-column Observatory Lab fits cleanly without cramped stacking');
@@ -133,7 +136,7 @@ async function browserChecks() {
 
   // 4. Real Gravitational Pull: verify Alkaid AND planets are genuinely pulled toward Guixu!
   await page.locator('#play-toggle').click();
-  await page.locator('#trigger-gravity').click();
+  await page.evaluate(() => __cosmicTest.cosmicEvents.queue('gravity'));
   await page.waitForFunction(() => document.querySelector('#sky-event-status')?.dataset.event === 'gravity', null, { timeout: 20000 });
   // Wait long enough for Guixu to cut inside the Hill sphere and visibly pull Alkaid & planets.
   await page.waitForFunction(() => {
@@ -183,7 +186,8 @@ async function browserChecks() {
 
   // 5. Supernova burst + pause freeze check.
   await page.locator('#play-toggle').click();
-  await page.locator('#trigger-supernova').click();
+  assert.equal(await page.locator('#play-panel #trigger-supernova').count(),0);
+  await page.locator('#star-info').dblclick();
   await page.waitForFunction(() => document.querySelector('#sky-event-status')?.dataset.event === 'supernova', null, { timeout: 20000 });
   await page.waitForTimeout(2100);
   assert.equal(await page.evaluate(() => observatory.cosmicEvent), 'supernova');
@@ -202,7 +206,7 @@ async function browserChecks() {
   await page.goto(`${BASE}/?style=atlas&post=1&intro=0`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.body.dataset.resources === 'complete' && window.observatory?.ready, null, { timeout: 60000 });
   await page.locator('#play-toggle').click();
-  await page.locator('#trigger-gravity').click();
+  await page.evaluate(() => __cosmicTest.cosmicEvents.queue('gravity'));
   await page.waitForFunction(() => document.querySelector('#sky-event-status')?.dataset.event === 'gravity', null, { timeout: 20000 });
   await page.waitForTimeout(3200);
   await shot('07-gravity-atlas');

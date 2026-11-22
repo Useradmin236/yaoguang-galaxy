@@ -19,7 +19,7 @@
 | `vendor/` | 本地依赖、字体、纹理、肖像与预览 |
 | `tools/` | 离线纹理和截图生成器 |
 | `tests/` | 逻辑与浏览器检查 |
-| `sandbox-ui.js` / `sandbox-tool-controls.js` | 四组动作坞、分层检查器、快捷键、投放与瞄准状态 |
+| `sandbox-ui.js` / `sandbox-tool-controls.js` | 恢复的旧工具栏、完整检查器、快捷键、投放与瞄准状态 |
 | `sandbox-utils.js` / `sandbox-physics.js` / `sandbox-dynamics.js` | 单位与数值、互引/CCD几何、Verlet积分及碰撞演化 |
 | `sandbox-conservation.js` | 最多64团真实残骸的自引力、吸收、新生与能量账本 |
 | `sandbox-weapons.js` / `sandbox-strikes.js` / `sandbox-civilizations.js` | 光粒、二向箔/私有复原、虫洞与文明环境时钟 |
@@ -63,13 +63,15 @@ Python 素材工具需要 Pillow。生成中文对比图前，将 `PREVIEW_FONT`
 
 ## 分阶段施工与视觉验收
 
-施工与验收依据为 [NEXT-ITERATION-BLUEPRINT.md](NEXT-ITERATION-BLUEPRINT.md)，各阶段提交、实测结果与截图审视见 [ITERATION-HANDOFF.md](ITERATION-HANDOFF.md)。Stage 1–5 已于2026-11-23完成，全量 `npm test` 串行退出0，包含守恒/道具逻辑及全部母站、沙盒和玩具浏览器检查。所有模块继续保持原生 ESM，不增加运行时构建或外网资源。
+施工与初次验收依据为 [NEXT-ITERATION-BLUEPRINT.md](NEXT-ITERATION-BLUEPRINT.md)，各阶段提交、实测结果与截图审视见 [ITERATION-HANDOFF.md](ITERATION-HANDOFF.md)。Stage 1–5 于2026-11-23完成初次全量验收；随后用户要求「回退ui」，当前沙盒恢复迭代前的工具栏、右上视角栏与完整检查器，新增物理、材质和兵器保留。旧分层/默认85%视野契约不再作为本次UI要求；相关测试改为验证旧入口直接可用、面板与移动布局正常。所有模块继续保持原生 ESM，不增加运行时构建或外网资源。
 
 浏览器回归优先使用 Playwright 指定的 Chromium；版本缓存不同且已有 Chromium 时，`tests/browser.cjs` 复用本机缓存，也可通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 明确指定。无需改用户日常浏览器配置。`npm test -- --observatory` 仅运行母站回归。
 
 单独运行 `node tests/iteration.cjs` 采集施工关键场景；`PREVIEW_URL` 指定独立服务，`ITERATION_OUT` 指定本轮输出。`ITERATION_SHOTS` 可用逗号分隔场景名，仅保存指定图片，功能检查仍完整执行。图像与 `report.json` 留在被忽略的 `artifacts/iteration/`，报告记录时间、HUD占用、文明强度、重聚质量和运行错误。
 
-主渠道不适合读图时，用 `python tools/review-iteration.py --source artifacts/iteration/verified --vision-tool <外部vision.py路径>` 将每张截图单独送交已配置的读图渠道。输出文字与逐图报告在本轮 `reviews/`，成功条目可断点接续；本工具不读取或保存凭据。模型的审视意见须对照代码和DOM量测判断，OCR误读或把特写当默认首屏不作为改动依据。最终截图集为 `verified/` 的33张，虫洞出口取景更新见 `release/27-wormhole-transit.png`；串行全量测试日志见 `artifacts/iteration/npm-test.log`。
+主渠道不适合读图时，用 `python tools/review-iteration.py --source artifacts/iteration/verified --vision-tool <外部vision.py路径>` 将每张截图单独送交已配置的读图渠道。输出文字与逐图报告在本轮 `reviews/`，成功条目可断点接续；本工具不读取或保存凭据。模型的审视意见须对照代码和DOM量测判断，OCR误读或把特写当默认首屏不作为改动依据。Stage5初次验收截图集为 `verified/` 的33张，虫洞出口取景更新见 `release/27-wormhole-transit.png`；当时串行全量测试日志见 `artifacts/iteration/npm-test.log`。UI回退后的新证据单独保存在 `artifacts/ui-rollback/`，历史截图不代表当前界面。
+
+UI回退的相关验证为依次执行 `node tests/iteration.cjs`、`node tests/sandbox.cjs`、`node tests/toys.cjs`，均退出0；沙盒21项检查及18张功能截图在 `artifacts/ui-rollback/sandbox/`。回退专项9张界面图在 `iteration/`，手机遮挡修正后完整复跑专项、补拍4张图在 `mobile-polish/`；两份专项报告均记录0错误、0WebGL警告、0外网请求。`mobile-dom-audit.json` 记录390px下恒星按钮、守恒读数与全部8个雷达天体实际可选。此次未重新跑全量 `npm test`。
 
 守恒账本区分质量、合动量、热能、辐射、未解析结合能和数值积分误差。保持力与势能共用核，勿用非对称限幅掩盖误差。二向箔私有复原不占用户快照slot；二维画卷不参与三维动力学。黑洞光线弯曲是Schwarzschild启发的实时近似，并非精确Kerr解；软件/移动降级仍使用同一发光流。
 

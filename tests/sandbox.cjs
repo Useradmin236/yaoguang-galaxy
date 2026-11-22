@@ -17,8 +17,7 @@ async function waitForReady(page) {
  await page.waitForFunction(() => document.getElementById('loading').classList.contains('done'), null, { timeout: 15000 });
 }
 
-// Disclosures are part of the user flow. Only read DOM state here; open every
-// ancestor through its visible summary/tab/button, never by mutating hidden/open.
+// Open the restored drawers through their visible buttons; never mutate hidden.
 async function ensureVisible(page, selector) {
  const target = page.locator(selector);
  await target.waitFor({ state: 'attached' });
@@ -26,6 +25,10 @@ async function ensureVisible(page, selector) {
   const route = [];
   const toggles = {
    'sb-spawn-bar': '[data-tool="spawn"]',
+   'sb-scenario-bar': '#sb-scenario-btn',
+   'sb-laws-bar': '#sb-laws-btn',
+   'sb-toys-bar': '#sb-toys-btn',
+   'sb-telemetry': '#sb-overlay-btn',
    'sb-vec-box': '#sb-vec-toggle',
    'sb-radar-panel': '#sb-radar-toggle',
    'sb-log-panel': '#sb-log-toggle'
@@ -36,8 +39,6 @@ async function ensureVisible(page, selector) {
     if (summary && !summary.contains(element)) {
      route.unshift({ kind: 'details', selector: '#' + node.id, opener: '#' + summary.id });
     }
-   } else if (node.matches('[data-insp-page], #sb-scenario-bar, #sb-laws-bar')) {
-    route.unshift({ kind: 'panel', selector: '#' + node.id, opener: '#' + node.getAttribute('aria-labelledby') });
    } else if (toggles[node.id]) {
     route.unshift({ kind: 'panel', selector: '#' + node.id, opener: toggles[node.id] });
    } else if (node.id.startsWith('sb-pair-opts-')) {
@@ -46,11 +47,9 @@ async function ensureVisible(page, selector) {
   }
   return { steps: route, inspector: !!element.closest('#sb-inspector') };
  });
- // On narrow screens, dock/camera drawers can cover the inspector. Dismiss
- // those surfaces as a user would before switching its tabs or editing fields.
+ // On narrow screens, close drawers before editing the full inspector.
  if (inspector) {
-  const menus = await page.locator('#sandbox-dock .sb-dock-menu[open], #sb-camera-menu[open]').evaluateAll(elements => elements.map(element => '#' + element.id));
-  for (const menu of menus) await closeDisclosure(page, menu);
+  await closeDrawers(page);
  }
  for (const step of steps) {
   const panel = page.locator(step.selector);
@@ -76,20 +75,17 @@ async function typeNum(page, selector, value) {
  await (await ensureVisible(page, selector)).press('Enter');
 }
 
-async function closeDisclosure(page, selector) {
- const menu = page.locator(selector);
- if (await menu.evaluate(element => element.open)) {
-  const summaryId = await menu.evaluate(element => element.querySelector(':scope > summary').id);
-  await clickUI(page, '#' + summaryId);
+async function closeDrawers(page) {
+ if (await page.locator('[data-tool="spawn"]').getAttribute('aria-pressed') === 'true') await page.locator('[data-tool="orbit"]').click();
+ for (const [panel, button] of [['#sb-laws-bar', '#sb-laws-btn'], ['#sb-scenario-bar', '#sb-scenario-btn'], ['#sb-toys-bar', '#sb-toys-btn'], ['#sb-radar-panel', '#sb-radar-toggle'], ['#sb-log-panel', '#sb-log-toggle']]) {
+  if (await page.locator(panel).isVisible()) await page.locator(button).click();
  }
- assert.equal(await menu.evaluate(element => element.open), false, `${selector} must close through its summary`);
 }
 
 async function setUISpeed(page, value) {
  if ([0, 0.1, 1, 10, 100].includes(value)) await clickUI(page, `[data-speed="${value}"]`);
  else await typeNum(page, '#sb-speed-num', value);
  assert.equal(await page.evaluate(() => window.observatory.sandbox.timeScale), value, 'visible time controls must apply the requested speed');
- await closeDisclosure(page, '#sb-time-menu');
 }
 
 async function measureLayout(page) {
@@ -99,7 +95,7 @@ async function measureLayout(page) {
    const r = element.getBoundingClientRect();
    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
   };
-  const panels = [...document.querySelectorAll('#sandbox-dock .sb-bar, #sb-cam-bar, #sb-inspector, #sandbox-banner.show, .sb-drawer, #sb-camera-panel')]
+  const panels = [...document.querySelectorAll('#sandbox-dock .sb-bar, #sb-telemetry, #sb-cam-bar, #sb-inspector, #sandbox-banner.show, #sb-laws-bar, #sb-scenario-bar, #sb-spawn-bar, #sb-toys-bar')]
    .filter(element => element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
    .map(element => ({ id: element.id || element.className, ...rect(element) }));
   const clipped = panels.map(r => ({ left: Math.max(0, r.left), right: Math.min(vw, r.right), top: Math.max(0, r.top), bottom: Math.min(vh, r.bottom) }))
@@ -138,18 +134,17 @@ function assertViewportLayout(layout, label) {
 }
 
 async function checkDefaultLayout(page, label) {
- assert.equal(await page.locator('#sandbox-dock details[open], #sb-camera-menu[open]').count(), 0, `${label} menus must start collapsed`);
- const folded = ['#sb-overlay-btn', '[data-tool="grab"]', '#sb-exit-btn', '#sb-scenario-btn', '#sb-laws-btn', '#sb-speed-num', '#sb-spawn-bar', '#sb-inspector', '#sb-insp-radius-num', '#sb-insp-spin-num', '#sb-insp-temp-num', '#sb-vec-toggle', '#sb-insp-nobreakup', '#sb-insp-pin', '#sb-pair-target', '#sb-pair-exec', '[data-cam="top"]', '#sb-radar-toggle', '#sb-log-toggle'];
+ assert.equal(await page.locator('#sandbox-dock details, #sb-insp-fine-tab').count(), 0, `${label} must restore the original toolbar and full inspector`);
+ const folded = ['#sb-scenario-bar', '#sb-laws-bar', '#sb-toys-bar', '#sb-spawn-bar', '#sb-inspector'];
  for (const selector of folded) {
   assert.equal(await page.locator(selector).count(), 1, `${label} must retain legacy control ${selector}`);
   assert.equal(await page.locator(selector).isVisible(), false, `${label} ${selector} must be folded by default`);
  }
- for (const selector of ['#sb-observe-btn', '[data-tool="spawn"]', '#sb-director-btn', '#sb-time-btn', '#sb-camera-btn']) {
+ for (const selector of ['[data-tool="orbit"]', '[data-tool="spawn"]', '[data-tool="grab"]', '#sb-scenario-btn', '#sb-laws-btn', '#sb-toys-btn', '#sb-speed-num', '#sb-overlay-btn', '#sb-exit-btn', '[data-cam="top"]', '#sb-radar-toggle', '#sb-log-toggle']) {
   assert.equal(await page.locator(selector).isVisible(), true, `${label} ${selector} entry must be visible`);
  }
  const layout = await measureLayout(page);
  assertViewportLayout(layout, label);
- assert.ok(layout.clearSceneRatio >= 0.85, `${label} default UI must leave at least 85% of the scene clear (got ${(layout.clearSceneRatio * 100).toFixed(1)}%)`);
  return layout;
 }
 
@@ -209,7 +204,7 @@ async function runChecks() {
   await page.waitForSelector('#sb-cam-bar', { state: 'visible' });
 
   report.metrics.desktopDefaultLayout = await checkDefaultLayout(page, 'desktop');
-  mark('desktop-default-collapsed-ui-and-85-percent-scene');
+  mark('desktop-original-toolbar-and-camera-layout');
   await clickUI(page, '#sb-overlay-btn');
   await page.waitForTimeout(1600);
   const nbodyStats = await page.evaluate(() => window.observatory.sandbox.stats());
@@ -231,7 +226,7 @@ async function runChecks() {
   assert.ok(fastStats.simTime - tBefore > 6, `100x speed must advance simTime rapidly (delta=${(fastStats.simTime - tBefore).toFixed(2)})`);
   assert.equal(fastStats.alivePlanets, 6, 'wide calm system must stay intact even during 100x burst');
 
-  await ensureVisible(page, '#sb-observe-panel');
+  await ensureVisible(page, '#sb-telemetry');
   await page.screenshot({ path: path.join(OUT, '02-sandbox-active-overlays.png') });
   report.screenshots.push('02-sandbox-active-overlays.png');
   mark('nbody-verlet-calm-wide-startup-and-100x-speed');
@@ -506,7 +501,7 @@ async function runChecks() {
   mark('phase3a-laws-stationary-moon-capture-pin-snapshot');
 
   // 14. NEW Phase 3A: Critical Spin Breakup vs Breakup-Lock + Upgraded Inspector + White Dwarf Type Ia + Elastic Bounce!
-  await closeDisclosure(page, '#sb-director-menu');
+  await closeDrawers(page);
   await page.evaluate(() => {
    const sb = window.observatory.sandbox;
    sb.reset();
@@ -514,8 +509,8 @@ async function runChecks() {
   });
   await setUISpeed(page, 0);
   await clickUI(page, '#sb-insp-follow');
-  assert.equal(await page.locator('#sb-insp-fine').isVisible(), false, 'fine inspector controls must start folded');
-  assert.equal(await page.locator('#sb-pair-box').isVisible(), false, 'pair controls must start folded');
+  assert.equal(await page.locator('#sb-insp-temp-num').isVisible(), true, 'full inspector must directly expose temperature');
+  assert.equal(await page.locator('#sb-pair-box').isVisible(), true, 'full inspector must directly expose pair controls');
   await clickUI(page, '#sb-insp-nobreakup');
   await typeNum(page, '#sb-insp-spin-num', 175);
   await typeNum(page, '#sb-insp-temp-num', 2800);
@@ -538,8 +533,7 @@ async function runChecks() {
   assert.equal(spinProtected.inspHidden, false, 'upgraded inspector must be visible');
   assert.equal(spinProtected.noBreakup, true, 'fine inspector lock must apply to the selected body');
   assert.ok(spinProtected.temp > 2500 && spinProtected.temp <= 2800, 'set temperature must remain hot while resuming thermal evolution');
-  assert.equal(await page.locator('#sb-insp-fine-tab').getAttribute('aria-selected'), 'true', 'fine inspector tab must be selected');
-  assert.equal(await page.locator('#sb-insp-common').isVisible(), false, 'common inspector page must fold when fine is selected');
+  assert.equal(await page.locator('#sb-insp-spin-num').isVisible(), true, 'spin input must remain in the full inspector');
   await page.screenshot({ path: path.join(OUT, '14-phase3a-inspector-spin-lock.png') });
   report.screenshots.push('14-phase3a-inspector-spin-lock.png');
 
@@ -704,7 +698,7 @@ async function runChecks() {
   assert.equal(freeNumRes.radius, 26, `free entity radius input must accept 26 R (got ${freeNumRes.radius})`);
   assert.equal(freeNumRes.temp, 12000, `free entity temp input must accept 12000 K (got ${freeNumRes.temp})`);
   assert.ok(Math.abs(freeNumRes.posX - 88) < 2, `vector X direct input must move body to X=88 (got ${freeNumRes.posX})`);
-  await closeDisclosure(page, '#sb-director-menu');
+  await closeDrawers(page);
   mark('phase31-free-numeric-inputs-and-vector-editor');
 
   // 18. NEW Phase 3.1: Pairwise Orbital Director (Mutual Orbit e=0.45 Auto-Radius, Escape, Directed Collide, 1-Click Slingshot & Moon System)
@@ -742,8 +736,7 @@ async function runChecks() {
   assert.equal(pairOrbitAfter.bothAlive, true, 'mutual elliptical binary must remain intact');
   assert.ok(pairOrbitAfter.dist < 85, `mutual binary must remain gravitationally bound (dist=${pairOrbitAfter.dist.toFixed(1)})`);
   assert.equal(pairOrbitAfter.pairBoxVisible, true, '#sb-pair-box must be visible in inspector');
-  assert.equal(await page.locator('#sb-pair-box').isVisible(), true, 'pair controls must be visible after opening the common tab and pair disclosure');
-  assert.equal(await page.locator('#sb-insp-common-tab').getAttribute('aria-selected'), 'true', 'pair director must use the common inspector tab');
+  assert.equal(await page.locator('#sb-pair-box').isVisible(), true, 'pair controls must be visible in the original full inspector');
   await page.screenshot({ path: path.join(OUT, '17-phase31-pairwise-orbit-director.png') });
   report.screenshots.push('17-phase31-pairwise-orbit-director.png');
 
@@ -850,20 +843,19 @@ async function runChecks() {
   await setUISpeed(mPage, 0);
   await mPage.evaluate(() => window.observatory.sandbox.selectEntity('mingai'));
   await clickUI(mPage, '#sb-insp-pin');
-  assert.equal(await mPage.locator('#sb-insp-fine-tab').getAttribute('aria-selected'), 'true', 'mobile spatial lock must be reached through the fine tab');
+  assert.equal(await mPage.locator('#sb-insp-pin').getAttribute('aria-pressed'), 'true', 'mobile spatial lock must be reached through the full inspector');
   await ensureVisible(mPage, '#sb-vec-box');
   await typeNum(mPage, '#sb-vec-py', 3);
   assert.equal(await mPage.evaluate(() => window.observatory.sandbox.stats().entities.find(e => e.id === 'mingai').pos[1]), 3, 'mobile vector foldout must update body coordinates');
   await ensureVisible(mPage, '#sb-pair-box');
-  assert.equal(await mPage.locator('#sb-insp-fine').isVisible(), false, 'mobile pair disclosure must switch back to the common tab');
+  assert.equal(await mPage.locator('#sb-pair-box').isVisible(), true, 'mobile pair controls must remain in the full inspector');
   await clickUI(mPage, '#sb-insp-close');
   await ensureVisible(mPage, '#sb-radar-panel');
   await ensureVisible(mPage, '#sb-log-panel');
   await clickUI(mPage, '[data-cam="top"]');
   report.metrics.mobileExpandedCameraLayout = await measureLayout(mPage);
   assertViewportLayout(report.metrics.mobileExpandedCameraLayout, 'mobile camera drawer');
-  await closeDisclosure(mPage, '#sb-camera-menu');
-  await closeDisclosure(mPage, '#sb-director-menu');
+  await closeDrawers(mPage);
   assert.equal(await mPage.locator('#sb-radar-panel').isVisible(), false, 'closing mobile camera menu must fold radar');
   assert.equal(await mPage.locator('#sb-log-panel').isVisible(), false, 'closing mobile camera menu must fold log');
   await clickUI(mPage, '[data-tool="grab"]');

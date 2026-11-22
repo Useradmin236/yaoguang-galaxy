@@ -36,12 +36,13 @@ const SHOTS=new Set((process.env.ITERATION_SHOTS||'').split(',').filter(Boolean)
   await page.waitForFunction(()=>__iteration.scene.getObjectByName('Roche mass transfer')?.visible===false,null,{timeout:5000});mark('distant black hole does not draw a Roche transfer bridge');
   await shot('07-director-default');
   const coverage=await page.evaluate(()=>{const elements=['#sb-cam-bar','#sandbox-dock'];return elements.reduce((sum,s)=>{const r=document.querySelector(s).getBoundingClientRect();return sum+r.width*r.height;},0)/(innerWidth*innerHeight);});
-  assert.ok(coverage<.15,'default director chrome must occupy under 15%');
+  assert.ok(await page.locator('[data-tool="grab"]').isVisible(),'original toolbar must directly expose grab');
+  assert.ok(await page.locator('[data-cam="top"]').isVisible(),'original camera bar must directly expose views');
   report.metrics.defaultHudFraction=coverage;
-  await page.evaluate(()=>observatory.sandbox.selectEntity('jixi'));await shot('08-inspector-common');await page.click('#sb-insp-fine-tab');await shot('09-inspector-fine');await page.keyboard.press('Escape');await page.keyboard.press('h');
+  await page.evaluate(()=>observatory.sandbox.selectEntity('jixi'));await shot('08-inspector-full');await page.locator('#sb-insp-temp-num').scrollIntoViewIfNeeded();await shot('09-inspector-parameters');await page.keyboard.press('Escape');await page.keyboard.press('h');
   assert.equal(await page.evaluate(()=>observatory.sandbox.stats().hudHidden),true);await shot('10-cinema');await page.keyboard.press('h');
   await page.setViewportSize({width:390,height:844});await shot('11-mobile-director');await page.evaluate(()=>observatory.sandbox.selectEntity('jixi'));await shot('12-mobile-inspector');
-  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=390),true);await page.setViewportSize({width:1440,height:960});await page.keyboard.press('Escape');mark('disclosures, layered inspector, cinema and 390px');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=390),true);await page.setViewportSize({width:1440,height:960});await page.keyboard.press('Escape');mark('original toolbar, full inspector, cinema and 390px');
   if(process.argv.includes('--stage3')){
    await page.evaluate(()=>{const sb=observatory.sandbox;sb.reset();sb.setSpeed(0);sb.setConservation(true);sb.flingBody('jixi',[400,0,0],[0,0,0]);});
    const mass=await page.evaluate(()=>observatory.sandbox.stats().fieldMass);await page.evaluate(()=>observatory.sandbox.detonateBody('jixi'));assert.ok(await page.evaluate(()=>observatory.sandbox.stats().conservation.fragments)>0);assert.ok(Math.abs(await page.evaluate(()=>observatory.sandbox.stats().fieldMass)-mass)<1e-8);await advance(12);const reborn=await page.evaluate(()=>observatory.sandbox.stats());assert.ok(reborn.conservation.births>0,'real fragments must gather and condense');assert.ok(Math.abs(reborn.fieldMass-mass)<1e-8);mark('destruction retains matter through gravitational rebirth');
@@ -69,10 +70,10 @@ const SHOTS=new Set((process.env.ITERATION_SHOTS||'').split(',').filter(Boolean)
   await page.evaluate(()=>{observatory.sandbox.reset();observatory.sandbox.setSpeed(0);observatory.sandbox.setGravityScale(1);observatory.sandbox.setCameraView('overview',true);});
   await page.click('[data-tool="spawn"]');await shot('28-workshop-previews');
   await page.click('#sb-toys-btn');await shot('29-toy-box');await page.click('#sb-toys-btn');
-  await page.click('#sb-director-btn');await page.click('#sb-laws-btn');await shot('30-conservation-laws');await page.click('#sb-director-btn');
+  await page.click('#sb-laws-btn');await shot('30-conservation-laws');await page.click('#sb-laws-btn');
   await page.setViewportSize({width:390,height:844});if(!await page.locator('#sb-spawn-bar').isVisible())await page.click('[data-tool="spawn"]');await shot('31-mobile-workshop');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=390),true);
-  await page.click('#sb-director-btn');await page.click('#sb-laws-btn');await shot('32-mobile-laws');
+  await page.click('#sb-laws-btn');await shot('32-mobile-laws');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=390),true);
   const textureFailures=await page.evaluate(async()=>{const m=await import('./materials.js');return m.getTextureFailures();});assert.deepEqual(textureFailures,[]);
   assert.deepEqual(report.errors,[]);assert.deepEqual(report.warnings,[]);assert.deepEqual(report.outbound,[]);mark('zero errors, WebGL warnings or outbound requests');report.passed=true;

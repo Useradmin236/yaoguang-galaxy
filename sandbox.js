@@ -22,7 +22,7 @@ import {
 
 import { NOISE_GLSL, PLANET_MASSES, MU_STAR_BASE, STAR_MASS, STAR_RADIUS, DEFAULT_ORBIT_SPREAD, MAX_DEBRIS, TRAIL_LEN, MAX_SHOCKS, PREVIEW_STEPS, MAX_ALIVE_BODIES, ARENA_LIMIT, isLightKind, isCompactKind, isGravitatingKind, speedToSlider, sliderToSpeed, formatSpeedMult, visualRadiusFor, parseNumericInput, formatCompactNum, makeRand, lookTone, kindLabel } from './sandbox-utils.js';
 import { integrateAccelerations, segmentMinDistSq } from './sandbox-physics.js';
-import { createBanner, createCameraBar, createInspector, createDock, closeDockPanels, setDirectorTab, setInspectorTab } from './sandbox-ui.js';
+import { createBanner, createCameraBar, createInspector, createDock, closeDockPanels } from './sandbox-ui.js';
 import { createConservationEngine, createRemnantDisplay } from './sandbox-conservation.js';
 import { createSandboxWeapons } from './sandbox-weapons.js';
 import { createCivilizationEngine } from './sandbox-civilizations.js';
@@ -90,7 +90,7 @@ export function createCosmicSandbox({
   allowBreakup: true,
   conservation: false,
   hudHidden: false,
-  radarOpen: false,
+  radarOpen: typeof window !== 'undefined' ? window.innerWidth >= 1080 : true,
   logOpen: false,
   overlays: false,
   autoBulletTime: true
@@ -2234,7 +2234,6 @@ export function createCosmicSandbox({
   const ent = typeof idOrEntity === 'string'
    ? sim.entities.find(e => e.id === idOrEntity && e.alive)
    : (idOrEntity.alive ? idOrEntity : null);
-  if (ent !== selectedEntity) setInspectorTab(inspector, 'common');
   selectedEntity = ent || null;
   updateInspectorUI();
   return selectedEntity;
@@ -4191,8 +4190,14 @@ export function createCosmicSandbox({
   }
   setRangePct(speedEl);
 
-  dock.querySelector('#sb-spawn-bar').hidden = config.tool !== 'spawn' || !!dock.dataset.openPanel;
-  dock.querySelector('#sb-time-readout').textContent = config.timeScale ? `${formatSpeedMult(config.timeScale)}×` : '暂停';
+  const toysOpen = dock.dataset.openPanel === 'toys';
+  dock.querySelector('#sb-scenario-btn').setAttribute('aria-pressed', String(config.showScenarios));
+  dock.querySelector('#sb-laws-btn').setAttribute('aria-pressed', String(config.showLaws));
+  dock.querySelector('#sb-toys-btn').setAttribute('aria-pressed', String(toysOpen));
+  dock.querySelector('#sb-scenario-bar').hidden = !config.showScenarios;
+  dock.querySelector('#sb-laws-bar').hidden = !config.showLaws;
+  dock.querySelector('#sb-toys-bar').hidden = !toysOpen;
+  dock.querySelector('#sb-spawn-bar').hidden = config.tool !== 'spawn' || config.showScenarios || config.showLaws || toysOpen;
   dock.querySelector('#sb-conservation-btn').setAttribute('aria-pressed', String(config.conservation));
   const remnantStats = conservation.stats();
   const fieldMass = (sim?.entities || []).filter(e => e.alive).reduce((m,e) => m + e.mass, 0) + remnantStats.mass;
@@ -4291,8 +4296,25 @@ export function createCosmicSandbox({
  dock.querySelectorAll('[data-scenario]').forEach(btn => { btn.onclick = () => loadScenario(btn.dataset.scenario); });
  dock.querySelectorAll('[data-phenom]').forEach(btn => { btn.onclick = () => triggerPhenomenon(btn.dataset.phenom); });
  dock.querySelectorAll('[data-colmode]').forEach(btn => { btn.onclick = () => setCollisionMode(btn.dataset.colmode); });
- dock.querySelector('#sb-scenario-btn').onclick = () => setDirectorTab(dock, 'scenarios');
- dock.querySelector('#sb-laws-btn').onclick = () => setDirectorTab(dock, 'laws');
+ dock.querySelector('#sb-scenario-btn').onclick = () => {
+  closeDockPanels(dock);
+  config.showScenarios = !config.showScenarios;
+  if (config.showScenarios) config.showLaws = false;
+  updateDockUI();
+ };
+ dock.querySelector('#sb-laws-btn').onclick = () => {
+  closeDockPanels(dock);
+  config.showLaws = !config.showLaws;
+  if (config.showLaws) config.showScenarios = false;
+  updateDockUI();
+ };
+ dock.querySelector('#sb-toys-btn').onclick = () => {
+  const open = dock.dataset.openPanel !== 'toys';
+  config.showScenarios = false;
+  config.showLaws = false;
+  dock.dataset.openPanel = open ? 'toys' : '';
+  updateDockUI();
+ };
  dock.querySelector('#sb-conservation-btn').onclick = () => setConservation(!config.conservation);
  dock.querySelector('#sb-hud-btn').onclick = () => setHudHidden(!config.hudHidden);
  dock.querySelector('#sb-retro-btn').onclick = () => setSpawnRetrograde(!config.spawnRetrograde);
@@ -5059,7 +5081,7 @@ export function createCosmicSandbox({
   dynamicLabelsEl.hidden = false;
   compassEl.hidden = false;
   edgeMarkersEl.hidden = false;
-  config.radarOpen = false;
+  config.radarOpen = innerWidth >= 1080;
   config.logOpen = false;
   document.body.dataset.sandbox = 'true';
 

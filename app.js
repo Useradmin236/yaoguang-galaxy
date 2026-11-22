@@ -138,7 +138,7 @@ $('pause').onclick=()=>{state.paused=!state.paused;updatePause();};
 $('clean').onclick=()=>{const clean=document.body.classList.toggle('clean');$('clean').setAttribute('aria-pressed',String(clean));$('details').inert=clean;if(clean&&!$('play-panel').hidden)setLab(false);};
 function updatePause(){$('pause').setAttribute('aria-pressed',String(state.paused));$('pause').innerHTML=state.paused?'▷ <span>继续</span>':'Ⅱ <span>暂停</span>';}
 updatePause();reduced.addEventListener('change',e=>{state.paused=e.matches;updatePause();});
-document.addEventListener('keydown',e=>{state.lastActivity=performance.now();if(e.key==='Escape'){
+document.addEventListener('keydown',e=>{state.lastActivity=performance.now();if(sandbox?.active)return;if(e.key==='Escape'){
  if(!$('play-panel').hidden){setLab(false);return;}
  if(!$('look-menu').hidden){$('look-menu').hidden=true;$('look-toggle').setAttribute('aria-expanded','false');return;}
  if($('services').classList.contains('expanded')){$('services').classList.remove('expanded');$('nav-toggle').setAttribute('aria-expanded','false');return;}

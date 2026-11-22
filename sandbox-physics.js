@@ -16,7 +16,7 @@ export function segmentMinDistSq(a0, a1, b0, b1) {
   return { d2: dx * dx + dy * dy + dz * dz, t };
  }
 
-export function integrateAccelerations(entities, G, pairGravityMult, useAcc = true) {
+export function integrateAccelerations(entities, G, pairGravityMult, useAcc = true, conservative = false) {
   for (let i = 0; i < entities.length; i++) {
    const e = entities[i];
    (useAcc ? e.acc : e.accNext).set(0, 0, 0);
@@ -43,8 +43,8 @@ export function integrateAccelerations(entities, G, pairGravityMult, useAcc = tr
 
     const r = Math.sqrt(r2);
     const cap = 125 / (r + 0.42);
-    const fA = Math.sign(inv) * Math.min(Math.abs(inv * b.mass), cap);
-    const fB = Math.sign(inv) * Math.min(Math.abs(inv * a.mass), cap);
+    const fA = conservative ? inv * b.mass : Math.sign(inv) * Math.min(Math.abs(inv * b.mass), cap);
+    const fB = conservative ? inv * a.mass : Math.sign(inv) * Math.min(Math.abs(inv * a.mass), cap);
 
     if (!a.pinned) {
      accA.x += dx * fA; accA.y += dy * fA; accA.z += dz * fA;

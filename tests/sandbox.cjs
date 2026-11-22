@@ -17,7 +17,145 @@ async function waitForReady(page) {
  await page.waitForFunction(() => document.getElementById('loading').classList.contains('done'), null, { timeout: 15000 });
 }
 
+// Disclosures are part of the user flow. Only read DOM state here; open every
+// ancestor through its visible summary/tab/button, never by mutating hidden/open.
+async function ensureVisible(page, selector) {
+ const target = page.locator(selector);
+ await target.waitFor({ state: 'attached' });
+ const { steps, inspector } = await target.evaluate(element => {
+  const route = [];
+  const toggles = {
+   'sb-spawn-bar': '[data-tool="spawn"]',
+   'sb-vec-box': '#sb-vec-toggle',
+   'sb-radar-panel': '#sb-radar-toggle',
+   'sb-log-panel': '#sb-log-toggle'
+  };
+  for (let node = element; node; node = node.parentElement) {
+   if (node.matches('details')) {
+    const summary = node.querySelector(':scope > summary');
+    if (summary && !summary.contains(element)) {
+     route.unshift({ kind: 'details', selector: '#' + node.id, opener: '#' + summary.id });
+    }
+   } else if (node.matches('[data-insp-page], #sb-scenario-bar, #sb-laws-bar')) {
+    route.unshift({ kind: 'panel', selector: '#' + node.id, opener: '#' + node.getAttribute('aria-labelledby') });
+   } else if (toggles[node.id]) {
+    route.unshift({ kind: 'panel', selector: '#' + node.id, opener: toggles[node.id] });
+   } else if (node.id.startsWith('sb-pair-opts-')) {
+    route.unshift({ kind: 'panel', selector: '#' + node.id, opener: '[data-pairmode="' + node.id.slice('sb-pair-opts-'.length) + '"]' });
+   }
+  }
+  return { steps: route, inspector: !!element.closest('#sb-inspector') };
+ });
+ // On narrow screens, dock/camera drawers can cover the inspector. Dismiss
+ // those surfaces as a user would before switching its tabs or editing fields.
+ if (inspector) {
+  const menus = await page.locator('#sandbox-dock .sb-dock-menu[open], #sb-camera-menu[open]').evaluateAll(elements => elements.map(element => '#' + element.id));
+  for (const menu of menus) await closeDisclosure(page, menu);
+ }
+ for (const step of steps) {
+  const panel = page.locator(step.selector);
+  const open = step.kind === 'details' ? await panel.evaluate(element => element.open) : await panel.isVisible();
+  if (!open) await clickUI(page, step.opener);
+  if (step.kind === 'details') {
+   assert.equal(await panel.evaluate(element => element.open), true, `${step.opener} must expand ${step.selector}`);
+  } else {
+   await panel.waitFor({ state: 'visible' });
+  }
+ }
+ await target.waitFor({ state: 'visible' });
+ return target;
+}
+
+async function clickUI(page, selector) {
+ await (await ensureVisible(page, selector)).click();
+}
+
+async function typeNum(page, selector, value) {
+ await clickUI(page, selector);
+ await (await ensureVisible(page, selector)).fill(String(value));
+ await (await ensureVisible(page, selector)).press('Enter');
+}
+
+async function closeDisclosure(page, selector) {
+ const menu = page.locator(selector);
+ if (await menu.evaluate(element => element.open)) {
+  const summaryId = await menu.evaluate(element => element.querySelector(':scope > summary').id);
+  await clickUI(page, '#' + summaryId);
+ }
+ assert.equal(await menu.evaluate(element => element.open), false, `${selector} must close through its summary`);
+}
+
+async function setUISpeed(page, value) {
+ if ([0, 0.1, 1, 10, 100].includes(value)) await clickUI(page, `[data-speed="${value}"]`);
+ else await typeNum(page, '#sb-speed-num', value);
+ assert.equal(await page.evaluate(() => window.observatory.sandbox.timeScale), value, 'visible time controls must apply the requested speed');
+ await closeDisclosure(page, '#sb-time-menu');
+}
+
+async function measureLayout(page) {
+ return page.evaluate(() => {
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const rect = element => {
+   const r = element.getBoundingClientRect();
+   return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+  };
+  const panels = [...document.querySelectorAll('#sandbox-dock .sb-bar, #sb-cam-bar, #sb-inspector, #sandbox-banner.show, .sb-drawer, #sb-camera-panel')]
+   .filter(element => element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
+   .map(element => ({ id: element.id || element.className, ...rect(element) }));
+  const clipped = panels.map(r => ({ left: Math.max(0, r.left), right: Math.min(vw, r.right), top: Math.max(0, r.top), bottom: Math.min(vh, r.bottom) }))
+   .filter(r => r.right > r.left && r.bottom > r.top);
+  // Union of visible panel rectangles: overlapping surfaces count only once.
+  const xs = [...new Set(clipped.flatMap(r => [r.left, r.right]))].sort((a, b) => a - b);
+  let coveredArea = 0;
+  for (let i = 1; i < xs.length; i++) {
+   const spans = clipped.filter(r => r.left < xs[i] && r.right > xs[i - 1]).map(r => [r.top, r.bottom]).sort((a, b) => a[0] - b[0]);
+   let coveredHeight = 0, end = 0;
+   for (const [top, bottom] of spans) {
+    coveredHeight += Math.max(0, bottom - Math.max(top, end));
+    end = Math.max(end, bottom);
+   }
+   coveredArea += (xs[i] - xs[i - 1]) * coveredHeight;
+  }
+  const dock = rect(document.getElementById('sandbox-dock'));
+  const camera = rect(document.getElementById('sb-cam-bar'));
+  return {
+   vw, vh, overflowX: document.documentElement.scrollWidth - vw,
+   dockLeft: dock.left, dockRight: dock.right, dockTop: dock.top, dockBottom: dock.bottom,
+   camRight: camera.right, canvas: rect(document.getElementById('universe')),
+   clearSceneRatio: 1 - coveredArea / (vw * vh), panels
+  };
+ });
+}
+
+function assertViewportLayout(layout, label) {
+ assert.ok(layout.overflowX <= 1, `${label} sandbox must not overflow horizontally (${layout.overflowX})`);
+ assert.ok(layout.dockLeft >= 0 && layout.dockRight <= layout.vw + 1, `${label} dock must stay inside viewport`);
+ assert.ok(layout.dockTop >= 0 && layout.dockBottom <= layout.vh + 1, `${label} dock must stay vertically inside viewport`);
+ assert.ok(layout.canvas.left <= 1 && layout.canvas.top <= 1 && layout.canvas.right >= layout.vw - 1 && layout.canvas.bottom >= layout.vh - 1, `${label} universe canvas must cover the viewport`);
+ for (const panel of layout.panels) {
+  assert.ok(panel.left >= -1 && panel.right <= layout.vw + 1 && panel.top >= -1 && panel.bottom <= layout.vh + 1, `${label} ${panel.id} must fit inside the viewport`);
+ }
+}
+
+async function checkDefaultLayout(page, label) {
+ assert.equal(await page.locator('#sandbox-dock details[open], #sb-camera-menu[open]').count(), 0, `${label} menus must start collapsed`);
+ const folded = ['#sb-overlay-btn', '[data-tool="grab"]', '#sb-exit-btn', '#sb-scenario-btn', '#sb-laws-btn', '#sb-speed-num', '#sb-spawn-bar', '#sb-inspector', '#sb-insp-radius-num', '#sb-insp-spin-num', '#sb-insp-temp-num', '#sb-vec-toggle', '#sb-insp-nobreakup', '#sb-insp-pin', '#sb-pair-target', '#sb-pair-exec', '[data-cam="top"]', '#sb-radar-toggle', '#sb-log-toggle'];
+ for (const selector of folded) {
+  assert.equal(await page.locator(selector).count(), 1, `${label} must retain legacy control ${selector}`);
+  assert.equal(await page.locator(selector).isVisible(), false, `${label} ${selector} must be folded by default`);
+ }
+ for (const selector of ['#sb-observe-btn', '[data-tool="spawn"]', '#sb-director-btn', '#sb-time-btn', '#sb-camera-btn']) {
+  assert.equal(await page.locator(selector).isVisible(), true, `${label} ${selector} entry must be visible`);
+ }
+ const layout = await measureLayout(page);
+ assertViewportLayout(layout, label);
+ assert.ok(layout.clearSceneRatio >= 0.85, `${label} default UI must leave at least 85% of the scene clear (got ${(layout.clearSceneRatio * 100).toFixed(1)}%)`);
+ return layout;
+}
+
 async function runChecks() {
+ // Exact body positions, velocities and physics commands remain API fixtures;
+ // all UI interactions (including speed and disclosures) use visible controls.
  const report = { base: BASE, checks: [], errors: [], warnings: [], screenshots: [], metrics: {} };
  const mark = name => { report.checks.push(name); console.log('PASS ' + name); };
 
@@ -58,19 +196,21 @@ async function runChecks() {
   mark('default-observatory-untouched');
 
   // 2. Open Lab panel and verify featured #enter-sandbox button
-  await page.click('#play-toggle');
+  await clickUI(page, '#play-toggle');
   await page.waitForSelector('#enter-sandbox', { state: 'visible' });
   await page.screenshot({ path: path.join(OUT, '01-lab-sandbox-entry.png') });
   report.screenshots.push('01-lab-sandbox-entry.png');
   mark('lab-sandbox-entry-visible');
 
   // 3. Enter Sandbox -> verify free 3D camera unlocked, overlays & live N-body Verlet
-  await page.click('#enter-sandbox');
+  await clickUI(page, '#enter-sandbox');
   await page.waitForFunction(() => window.observatory.sandbox.active === true, null, { timeout: 5000 });
   await page.waitForSelector('#sandbox-dock', { state: 'visible' });
   await page.waitForSelector('#sb-cam-bar', { state: 'visible' });
 
-  await page.click('#sb-overlay-btn');
+  report.metrics.desktopDefaultLayout = await checkDefaultLayout(page, 'desktop');
+  mark('desktop-default-collapsed-ui-and-85-percent-scene');
+  await clickUI(page, '#sb-overlay-btn');
   await page.waitForTimeout(1600);
   const nbodyStats = await page.evaluate(() => window.observatory.sandbox.stats());
   report.metrics.nbody = nbodyStats;
@@ -83,28 +223,25 @@ async function runChecks() {
 
   // Verify true 100x fast-forward advances simTime smoothly without tunneling/exploding
   const tBefore = nbodyStats.simTime;
-  await page.evaluate(() => window.observatory.sandbox.setSpeed(100));
+  await setUISpeed(page, 100);
   await page.waitForTimeout(700);
-  const fastStats = await page.evaluate(() => {
-   const sb = window.observatory.sandbox;
-   const st = sb.stats();
-   sb.setSpeed(1);
-   return st;
-  });
+  const fastStats = await page.evaluate(() => window.observatory.sandbox.stats());
+  await setUISpeed(page, 1);
   report.metrics.fast100x = { tBefore, tAfter: fastStats.simTime, alivePlanets: fastStats.alivePlanets, impacts: fastStats.impacts };
   assert.ok(fastStats.simTime - tBefore > 6, `100x speed must advance simTime rapidly (delta=${(fastStats.simTime - tBefore).toFixed(2)})`);
   assert.equal(fastStats.alivePlanets, 6, 'wide calm system must stay intact even during 100x burst');
 
+  await ensureVisible(page, '#sb-observe-panel');
   await page.screenshot({ path: path.join(OUT, '02-sandbox-active-overlays.png') });
   report.screenshots.push('02-sandbox-active-overlays.png');
   mark('nbody-verlet-calm-wide-startup-and-100x-speed');
 
   // 4. Black Hole Roche Planetary Tidal Disruption (TDE)
+  await setUISpeed(page, 1.5);
   await page.evaluate(() => {
    const sb = window.observatory.sandbox;
    sb.setOverlays(true);
    sb.setBhMass(22);
-   sb.setSpeed(1.5);
    sb.flingBody('guixu', [-24, 1.5, 10], [0.8, 0, -1.2]);
    sb.flingBody('jixi', [-4, 1.5, 22], [-15.5, 0, -9.0]);
   });
@@ -119,13 +256,13 @@ async function runChecks() {
   mark('roche-tidal-disruption-tde');
 
   // 5. Planetary Giant Impact (Molten Merger)
-  await page.click('#sb-reset-btn');
+  await clickUI(page, '#sb-reset-btn');
   await page.waitForFunction(() => window.observatory.sandbox.stats().alivePlanets === 6, null, { timeout: 5000 });
+  await setUISpeed(page, 1.2);
   await page.evaluate(() => {
    const sb = window.observatory.sandbox;
    sb.setOverlays(false);
    sb.setBhMass(12.4);
-   sb.setSpeed(1.2);
    sb.flingBody('lingxi', [18, 0, 14], [4.0, 0, -1.5]);
    sb.flingBody('xunqi', [31, 0, 11], [-4.8, 0, 1.2]);
   });
@@ -140,12 +277,12 @@ async function runChecks() {
   mark('planetary-giant-impact-merger');
 
   // 6. Planetary Hypervelocity Shatter
-  await page.click('#sb-reset-btn');
+  await clickUI(page, '#sb-reset-btn');
   await page.waitForFunction(() => window.observatory.sandbox.stats().alivePlanets === 6, null, { timeout: 5000 });
+  await setUISpeed(page, 1.4);
   await page.evaluate(() => {
    const sb = window.observatory.sandbox;
    sb.setOverlays(false);
-   sb.setSpeed(1.4);
    sb.flingBody('mingai', [8, 0, 26], [19.5, 0, 0]);
    sb.flingBody('suxian', [32, 0, 26], [-19.5, 0, 0]);
   });
@@ -159,13 +296,13 @@ async function runChecks() {
   mark('planetary-hypervelocity-shatter');
 
   // 7. NEW Phase 1: Star x Star Collision -> Hypernova Supernova Explosion + Newborn Remnant!
-  await page.click('#sb-reset-btn');
+  await clickUI(page, '#sb-reset-btn');
   await page.waitForFunction(() => window.observatory.sandbox.stats().aliveStars === 1, null, { timeout: 5000 });
-  await page.click('[data-tool="spawn"]');
+  await clickUI(page, '[data-tool="spawn"]');
   await page.waitForSelector('#sb-spawn-bar', { state: 'visible' });
+  await setUISpeed(page, 1.4);
   await page.evaluate(() => {
    const sb = window.observatory.sandbox;
-   sb.setSpeed(1.4);
    sb.flingBody('yaoguang', [-12, 0, 0], [10, 0, 0]);
    sb.spawnBody('star-red', [14, 0, 0], [-12, 0, 0]);
   });
@@ -182,12 +319,12 @@ async function runChecks() {
   mark('star-star-supernova-and-remnant');
 
   // 8. NEW Phase 1: Star x BH Real Stellar TDE (no bounce wall!) + BH x BH Gravitational-Wave Merger!
-  await page.click('#sb-reset-btn');
+  await clickUI(page, '#sb-reset-btn');
   await page.waitForFunction(() => window.observatory.sandbox.stats().starAlive === true, null, { timeout: 5000 });
+  await setUISpeed(page, 1.5);
   await page.evaluate(() => {
    const sb = window.observatory.sandbox;
    sb.setTool('orbit');
-   sb.setSpeed(1.5);
    sb.setBhMass(14);
    // Fling Alkaid straight into Guixu (proving bounce bumper is gone!)
    sb.flingBody('guixu', [-14, 0, 4], [4, 0, 0]);
@@ -216,14 +353,14 @@ async function runChecks() {
   mark('stellar-tde-and-bh-bh-gw-merger');
 
   // 9. NEW Phase 1: NS x NS Kilonova + Inspector Live Mass Collapse + Follow-Cam & Spawn UI Capture
-  await page.click('#sb-reset-btn');
+  await clickUI(page, '#sb-reset-btn');
   await page.waitForFunction(() => window.observatory.sandbox.stats().alivePlanets === 6, null, { timeout: 5000 });
+  await setUISpeed(page, 1.4);
   await page.evaluate(() => {
    const sb = window.observatory.sandbox;
    sb.setOverlays(false);
    sb.setTool('spawn');
    sb.setSpawnType('probe');
-   sb.setSpeed(1.4);
    // Crank Jixi mass past 1.8 M☉ -> Planet ignites into a Star!
    sb.setEntityMass('jixi', 2.0);
    // Spawn a ringed gas giant, a slingshot probe, and two colliding pulsars for Kilonova!
@@ -251,13 +388,13 @@ async function runChecks() {
   mark('kilonova-self-collapse-inspector-and-follow');
 
   // 10. NEW Phase 2: Three-Body Chaos Scenario + Real-Time Climate Era Labels + Scenario Drawer UI
-  await page.click('#sb-scenario-btn');
+  await clickUI(page, '#sb-scenario-btn');
   await page.waitForSelector('#sb-scenario-bar', { state: 'visible' });
-  await page.click('[data-scenario="threebody"]');
+  await clickUI(page, '[data-scenario="threebody"]');
   await page.waitForFunction(() => window.observatory.sandbox.stats().threeBodyActive === true && window.observatory.sandbox.unlockedEggs.includes('three-body'), null, { timeout: 8000 });
   await page.waitForTimeout(700);
   // Open drawer cleanly for capture so we visually verify Scenario/Phenomena drawer + 3 stars + era labels
-  await page.click('#sb-scenario-btn');
+  await clickUI(page, '#sb-scenario-btn');
   await page.waitForSelector('#sb-scenario-bar', { state: 'visible' });
   const tbStats = await page.evaluate(() => ({
    stats: window.observatory.sandbox.stats(),
@@ -272,11 +409,8 @@ async function runChecks() {
   mark('phase2-threebody-scenario-and-era-egg');
 
   // 11. NEW Phase 2: Gravitational Slingshot Range -> Auto +Δv Boost & Slingshot Easter Egg
-  await page.evaluate(() => {
-   const sb = window.observatory.sandbox;
-   sb.loadScenario('slingshot');
-   sb.setSpeed(1.6);
-  });
+  await clickUI(page, '[data-scenario="slingshot"]');
+  await setUISpeed(page, 1.6);
   await page.waitForFunction(() => window.observatory.sandbox.stats().slingshots >= 1 && window.observatory.sandbox.unlockedEggs.includes('slingshot-master'), null, { timeout: 14000 });
   await page.waitForTimeout(350);
   const ssStats = await page.evaluate(() => window.observatory.sandbox.stats());
@@ -288,19 +422,14 @@ async function runChecks() {
   mark('phase2-slingshot-range-and-egg');
 
   // 12. NEW Phase 2: Anti-Gravity Fireworks + Comet Storm + Big Bang Rebirth -> All 5/5 Easter Eggs!
-  await page.evaluate(() => {
-   const sb = window.observatory.sandbox;
-   sb.triggerPhenomenon('anti-gravity');
-   sb.triggerPhenomenon('comet-storm');
-  });
+  await clickUI(page, '[data-phenom="anti-gravity"]');
+  await clickUI(page, '[data-phenom="comet-storm"]');
   await page.waitForTimeout(550);
   const agStats = await page.evaluate(() => window.observatory.sandbox.stats());
   assert.equal(agStats.antiGravityActive, true, 'anti-gravity phenomenon must invert gravity');
   assert.ok(agStats.unlockedEggs.includes('anti-gravity'), 'anti-gravity Easter egg must unlock');
 
-  await page.evaluate(() => {
-   window.observatory.sandbox.triggerPhenomenon('big-bang');
-  });
+  await clickUI(page, '[data-phenom="big-bang"]');
   await page.waitForTimeout(550);
   const bbStats = await page.evaluate(() => window.observatory.sandbox.stats());
   report.metrics.bigBang = bbStats;
@@ -313,13 +442,13 @@ async function runChecks() {
   mark('phase2-antigravity-comet-storm-bigbang-all-5-eggs');
 
   // 13. NEW Phase 3A: Global Physics Laws Drawer, Stationary 0 km/s Spawn, Planet-Planet Moon Capture, Pin Anchor & Snapshot!
-  await page.click('#sb-reset-btn');
+  await clickUI(page, '#sb-reset-btn');
   await page.waitForFunction(() => window.observatory.sandbox.stats().alivePlanets === 6, null, { timeout: 5000 });
-  await page.click('#sb-laws-btn');
+  await setUISpeed(page, 0);
+  await clickUI(page, '#sb-laws-btn');
   await page.waitForSelector('#sb-laws-bar', { state: 'visible' });
   const phase3aSetup = await page.evaluate(() => {
    const sb = window.observatory.sandbox;
-   sb.setSpeed(0);
    sb.setPlanetGravityBoost(8.0);
    // 1) Stationary spawn check
    const stillBody = sb.spawnBody('rocky', [58, 0, -34], null, { stationary: true, name: '静止测试星' });
@@ -335,7 +464,7 @@ async function runChecks() {
   assert.ok(phase3aSetup.stillSpd < 0.01, `stationary spawn must have 0 speed (got ${phase3aSetup.stillSpd})`);
   assert.equal(phase3aSetup.hasSnap, true, 'snapshot must be saved');
 
-  await page.evaluate(() => window.observatory.sandbox.setSpeed(1.8));
+  await setUISpeed(page, 1.8);
   await page.waitForTimeout(1100);
   const phase3aMid = await page.evaluate(({ moonId, suxInitPos }) => {
    const sb = window.observatory.sandbox;
@@ -349,6 +478,7 @@ async function runChecks() {
   report.metrics.phase3aLaws = { phase3aSetup, phase3aMid };
   assert.ok(phase3aMid.suxMove < 0.05, `pinned spatial anchor must not move (moved ${phase3aMid.suxMove})`);
   assert.ok(phase3aMid.moonAlive && phase3aMid.moonDist < 22, `ice moon must stay bound orbiting Suxian (dist=${phase3aMid.moonDist.toFixed(1)})`);
+  await ensureVisible(page, '#sb-laws-bar');
   await page.screenshot({ path: path.join(OUT, '13-phase3a-laws-moon-capture.png') });
   report.screenshots.push('13-phase3a-laws-moon-capture.png');
 
@@ -366,18 +496,20 @@ async function runChecks() {
   mark('phase3a-laws-stationary-moon-capture-pin-snapshot');
 
   // 14. NEW Phase 3A: Critical Spin Breakup vs Breakup-Lock + Upgraded Inspector + White Dwarf Type Ia + Elastic Bounce!
-  await page.click('#sb-laws-btn'); // close laws drawer so inspector screenshot is super clean
+  await closeDisclosure(page, '#sb-director-menu');
   await page.evaluate(() => {
    const sb = window.observatory.sandbox;
    sb.reset();
-   sb.setSpeed(1.5);
    sb.selectEntity('lingxi');
-   sb.followBody('lingxi');
-   const ent = sb.stats().entities.find(e => e.id === 'lingxi');
-   sb.setEntityNoBreakup('lingxi', true);
-   sb.setEntitySpin('lingxi', (ent.criticalSpin || 1.2) * 1.75);
-   sb.setEntityTemp('lingxi', 2800);
   });
+  await setUISpeed(page, 0);
+  await clickUI(page, '#sb-insp-follow');
+  assert.equal(await page.locator('#sb-insp-fine').isVisible(), false, 'fine inspector controls must start folded');
+  assert.equal(await page.locator('#sb-pair-box').isVisible(), false, 'pair controls must start folded');
+  await clickUI(page, '#sb-insp-nobreakup');
+  await typeNum(page, '#sb-insp-spin-num', 175);
+  await typeNum(page, '#sb-insp-temp-num', 2800);
+  await setUISpeed(page, 1.5);
   await page.waitForTimeout(900);
   const spinProtected = await page.evaluate(() => {
    const st = window.observatory.sandbox.stats();
@@ -393,15 +525,16 @@ async function runChecks() {
   assert.equal(spinProtected.alive, true, 'breakup-locked body must survive supercritical spin without disintegrating');
   assert.ok(spinProtected.spinRatio >= 1.4, `spinRatio must exceed critical 1.0 (got ${spinProtected.spinRatio})`);
   assert.equal(spinProtected.inspHidden, false, 'upgraded inspector must be visible');
+  assert.equal(spinProtected.noBreakup, true, 'fine inspector lock must apply to the selected body');
+  assert.equal(spinProtected.temp, 2800, 'fine inspector temperature input must apply 2800 K');
+  assert.equal(await page.locator('#sb-insp-fine-tab').getAttribute('aria-selected'), 'true', 'fine inspector tab must be selected');
+  assert.equal(await page.locator('#sb-insp-common').isVisible(), false, 'common inspector page must fold when fine is selected');
   await page.screenshot({ path: path.join(OUT, '14-phase3a-inspector-spin-lock.png') });
   report.screenshots.push('14-phase3a-inspector-spin-lock.png');
 
   // Unlock breakup -> supercritical spin must tear the body apart!
-  await page.evaluate(() => {
-   const sb = window.observatory.sandbox;
-   sb.setEntityNoBreakup('lingxi', false);
-   sb.setSpeed(2.0);
-  });
+  await clickUI(page, '#sb-insp-nobreakup');
+  await setUISpeed(page, 2.0);
   await page.waitForFunction(() => window.observatory.sandbox.stats().spinBreakups >= 1, null, { timeout: 8000 });
 
   // White Dwarf Chandrasekhar >= 1.44 M☉ -> Type Ia Supernova + Elastic Billiard Mode Bounce!
@@ -431,13 +564,13 @@ async function runChecks() {
   mark('phase3a-spin-breakup-lock-typeIa-elastic');
 
   // 15. NEW Phase 3B: Oblique Grazing Hit-and-Run Mass Stripping -> Persistent 3D Debris Ring + Newborn Impact Moonlet + Event Log!
-  await page.click('#sb-reset-btn');
+  await clickUI(page, '#sb-reset-btn');
   await page.waitForFunction(() => window.observatory.sandbox.stats().alivePlanets === 6, null, { timeout: 5000 });
+  await setUISpeed(page, 1.5);
   const grazingInit = await page.evaluate(() => {
    const sb = window.observatory.sandbox;
    sb.setCollisionMode('realistic');
    sb.setAllowBreakup(true);
-   sb.setSpeed(1.5);
    // Oblique offset in Z (3.4 units vs sumR=4.8) above ecliptic (y=12) -> clean Hit-and-Run Stripping!
    const gA = sb.spawnBody('rocky', [14, 12, -48], [5.8, 0, 0], { mass: 0.22, radius: 2.55, name: '擦撞主星' });
    const gB = sb.spawnBody('rocky', [26, 12, -44.6], [-5.8, 0, 0], { mass: 0.14, radius: 2.25, name: '擦撞客星' });
@@ -448,8 +581,8 @@ async function runChecks() {
    const sb = window.observatory.sandbox;
    sb.selectEntity(idA);
    sb.followBody(idA);
-   sb.setLogOpen(true);
   }, { idA: grazingInit.idA });
+  await ensureVisible(page, '#sb-log-panel');
   await page.waitForTimeout(650);
   const grazingAfter = await page.evaluate(({ idA, idB }) => {
    const st = window.observatory.sandbox.stats();
@@ -472,6 +605,7 @@ async function runChecks() {
   assert.equal(grazingAfter.eA.hasImpactRing, true, 'heavier survivor must gain persistent 3D debris ring');
   assert.ok(grazingAfter.moonsBorn >= 1, 'grazing stripping must condense at least 1 newborn impact moonlet');
   assert.ok(grazingAfter.eventLogCount >= 1 && grazingAfter.logVisible, 'physics event log must record events and open cleanly');
+  assert.equal(await page.locator('#sb-log-panel').isVisible(), true, 'event log must be visible through the camera menu');
   await page.screenshot({ path: path.join(OUT, '15-phase3b-grazing-ring-moon-log.png') });
   report.screenshots.push('15-phase3b-grazing-ring-moon-log.png');
   mark('phase3b-grazing-mass-loss-ring-moon-and-log');
@@ -479,11 +613,11 @@ async function runChecks() {
   // 16. NEW Phase 3B: Anti-Dizzy Spatial Reference Frame (Polar AU Grid, Star-Map Radar, Body List & Off-Screen Edge Indicators)
   await page.evaluate(() => {
    const sb = window.observatory.sandbox;
-   sb.setRadarOpen(true);
    sb.selectEntity('qitang');
    sb.followBody('qitang');
    sb.addEntityRing('qitang');
   });
+  await ensureVisible(page, '#sb-radar-panel');
   await page.waitForTimeout(750);
   const navCheck = await page.evaluate(() => ({
    radarVisible: !document.getElementById('sb-radar-panel').hidden,
@@ -494,6 +628,7 @@ async function runChecks() {
   }));
   report.metrics.phase3bSpatialNav = navCheck;
   assert.equal(navCheck.radarVisible, true, 'live star-map radar panel must be visible');
+  assert.equal(await page.locator('#sb-radar-panel').isVisible(), true, 'star-map radar must be visible through the camera menu');
   assert.ok(navCheck.radarListItems >= 8, `radar alive body list must list active bodies (got ${navCheck.radarListItems})`);
   assert.equal(navCheck.compassActive, true, 'polar AU compass reference layer must be active');
   assert.ok(navCheck.visibleEdgeArrows >= 1, `off-screen edge indicators must point to out-of-view stars/BHs (got ${navCheck.visibleEdgeArrows})`);
@@ -503,34 +638,30 @@ async function runChecks() {
   mark('phase3b-polar-au-radar-edge-indicators-and-ring');
 
   // 17. NEW Phase 3.1: Unrestricted Direct Numeric Inputs (Inspector + Laws + Speed + Vector Foldout)
-  await page.click('#sb-reset-btn');
+  await clickUI(page, '#sb-reset-btn');
   await page.waitForFunction(() => window.observatory.sandbox.stats().alivePlanets === 6, null, { timeout: 5000 });
-  await page.click('#sb-laws-btn');
+  await setUISpeed(page, 0);
+  await clickUI(page, '#sb-laws-btn');
   await page.waitForSelector('#sb-laws-bar', { state: 'visible' });
   await page.evaluate(() => {
    const sb = window.observatory.sandbox;
-   sb.setSpeed(0);
    sb.selectEntity('mingai');
-   sb.setEntityNoBreakup('mingai', true);
   });
   await page.waitForSelector('#sb-inspector', { state: 'visible' });
+  await clickUI(page, '#sb-insp-nobreakup');
   // Type extreme values directly into the inline numeric input fields!
-  const typeNum = async (sel, val) => {
-   await page.click(sel);
-   await page.fill(sel, String(val));
-   await page.press(sel, 'Enter');
-  };
-  await typeNum('#sb-gravity-num', '12');
-  await typeNum('#sb-planet-grav-num', '40');
-  await typeNum('#sb-bh-mass-num', '220');
-  await typeNum('#sb-insp-mass-num', '45');
-  await typeNum('#sb-insp-radius-num', '26');
-  await typeNum('#sb-insp-temp-num', '12000');
-  await page.click('#sb-vec-toggle');
+  await typeNum(page, '#sb-gravity-num', '12');
+  await typeNum(page, '#sb-planet-grav-num', '40');
+  await typeNum(page, '#sb-bh-mass-num', '220');
+  await typeNum(page, '#sb-insp-mass-num', '45');
+  await typeNum(page, '#sb-insp-radius-num', '26');
+  await typeNum(page, '#sb-insp-temp-num', '12000');
+  await ensureVisible(page, '#sb-vec-box');
   await page.waitForSelector('#sb-vec-box', { state: 'visible' });
-  await typeNum('#sb-vec-px', '88');
-  await typeNum('#sb-vec-vy', '65');
-  await typeNum('#sb-speed-num', '250');
+  assert.equal(await page.locator('#sb-vec-toggle').getAttribute('aria-expanded'), 'true', 'fine inspector vector foldout must be expanded');
+  await typeNum(page, '#sb-vec-px', '88');
+  await typeNum(page, '#sb-vec-vy', '65');
+  await typeNum(page, '#sb-speed-num', '250');
   const freeNumRes = await page.evaluate(() => {
    const sb = window.observatory.sandbox;
    const st = sb.stats();
@@ -557,16 +688,17 @@ async function runChecks() {
   assert.equal(freeNumRes.radius, 26, `free entity radius input must accept 26 R (got ${freeNumRes.radius})`);
   assert.equal(freeNumRes.temp, 12000, `free entity temp input must accept 12000 K (got ${freeNumRes.temp})`);
   assert.ok(Math.abs(freeNumRes.posX - 88) < 2, `vector X direct input must move body to X=88 (got ${freeNumRes.posX})`);
-  await page.click('#sb-laws-btn'); // close laws drawer cleanly
+  await setUISpeed(page, 0);
+  await closeDisclosure(page, '#sb-director-menu');
   mark('phase31-free-numeric-inputs-and-vector-editor');
 
   // 18. NEW Phase 3.1: Pairwise Orbital Director (Mutual Orbit e=0.45 Auto-Radius, Escape, Directed Collide, 1-Click Slingshot & Moon System)
-  await page.click('#sb-reset-btn');
+  await clickUI(page, '#sb-reset-btn');
   await page.waitForFunction(() => window.observatory.sandbox.stats().alivePlanets === 6, null, { timeout: 5000 });
+  await setUISpeed(page, 1.2);
   const pairOrbitSetup = await page.evaluate(() => {
    const sb = window.observatory.sandbox;
    sb.setTool('orbit');
-   sb.setSpeed(1.2);
    sb.setPlanetGravityBoost(6.0);
    const a = sb.spawnBody('rocky', [70, 0, 20], [0, 0, 0], { mass: 0.16, radius: 1.9, name: '互绕甲' });
    const b = sb.spawnBody('rocky', [132, 0, 20], [0, 0, 0], { mass: 0.14, radius: 1.8, name: '互绕乙' });
@@ -578,6 +710,10 @@ async function runChecks() {
    sb.focusEntity(a.id);
    return { ok, idA: a.id, idB: b.id, dAfter };
   });
+  await ensureVisible(page, '#sb-pair-box');
+  await (await ensureVisible(page, '#sb-pair-target')).selectOption(pairOrbitSetup.idB);
+  await clickUI(page, '[data-pairmode="orbit"]');
+  await typeNum(page, '#sb-pair-ecc', 0.45);
   await page.waitForTimeout(750);
   const pairOrbitAfter = await page.evaluate(({ idA, idB }) => {
    const st = window.observatory.sandbox.stats();
@@ -591,6 +727,8 @@ async function runChecks() {
   assert.equal(pairOrbitAfter.bothAlive, true, 'mutual elliptical binary must remain intact');
   assert.ok(pairOrbitAfter.dist < 85, `mutual binary must remain gravitationally bound (dist=${pairOrbitAfter.dist.toFixed(1)})`);
   assert.equal(pairOrbitAfter.pairBoxVisible, true, '#sb-pair-box must be visible in inspector');
+  assert.equal(await page.locator('#sb-pair-box').isVisible(), true, 'pair controls must be visible after opening the common tab and pair disclosure');
+  assert.equal(await page.locator('#sb-insp-common-tab').getAttribute('aria-selected'), 'true', 'pair director must use the common inspector tab');
   await page.screenshot({ path: path.join(OUT, '17-phase31-pairwise-orbit-director.png') });
   report.screenshots.push('17-phase31-pairwise-orbit-director.png');
 
@@ -605,9 +743,9 @@ async function runChecks() {
    const colOk = sb.commandPairCollide(cA.id, cB.id, { oblique: false, speedMult: 1.2 });
    // Spawn 4-moon system around suxian
    const moonsMade = sb.spawnMoonSystem('suxian', 4);
-   sb.setSpeed(1.8);
    return { escOk, escSpd: aAfterEsc?.speed || 0, colOk, moonsMade };
   }, { idA: pairOrbitSetup.idA, idB: pairOrbitSetup.idB });
+  await setUISpeed(page, 1.8);
   assert.equal(pairEscapeAndCollide.escOk, true, 'commandPairEscape must succeed');
   assert.ok(pairEscapeAndCollide.escSpd > 8, `escape maneuver must impart brisk velocity (got ${pairEscapeAndCollide.escSpd})`);
   assert.equal(pairEscapeAndCollide.colOk, true, 'commandPairCollide must succeed');
@@ -617,13 +755,15 @@ async function runChecks() {
   // 1-Click Gravitational Slingshot around Guixu Black Hole!
   await page.evaluate(() => {
    const sb = window.observatory.sandbox;
-   sb.setSpeed(1.8);
    const pr = sb.spawnBody('probe', [0, 0, 50], [0, 0, 0], { name: '弹弓一号' });
    sb.selectEntity(pr.id);
    sb.setPairTarget('guixu');
    sb.setPairMode('slingshot');
    sb.commandPairSlingshot(pr.id, 'guixu', { safety: 1.25, follow: true });
   });
+  await ensureVisible(page, '#sb-pair-box');
+  await clickUI(page, '[data-pairmode="slingshot"]');
+  await ensureVisible(page, '#sb-pair-opts-slingshot');
   await page.waitForFunction(() => window.observatory.sandbox.stats().slingshots >= 1, null, { timeout: 12000 });
   await page.waitForTimeout(350);
   const slingshot31 = await page.evaluate(() => window.observatory.sandbox.stats());
@@ -635,11 +775,11 @@ async function runChecks() {
   mark('phase31-pairwise-director-orbit-escape-collide-slingshot-moons-and-all-8-eggs');
 
   // 19. Grab tool state & Clean Exit back to Observatory (restoring pan=false & hiding all sandbox chrome)
-  await page.click('[data-tool="grab"]');
+  await clickUI(page, '[data-tool="grab"]');
   const toolAfter = await page.evaluate(() => window.observatory.sandbox.tool);
   assert.equal(toolAfter, 'grab', 'grab tool button should switch mode');
 
-  await page.click('#sb-exit-btn');
+  await clickUI(page, '#sb-exit-btn');
   await page.waitForFunction(() => window.observatory.sandbox.active === false, null, { timeout: 5000 });
   await page.waitForTimeout(300);
   const afterExit = await page.evaluate(() => ({
@@ -664,36 +804,57 @@ async function runChecks() {
   assert.equal(afterExit.viewLabel, '星系全景');
   mark('clean-exit-to-observatory');
 
-  // 11. Mobile layout check (390x844) inside Sandbox (with Spawn Drawer open!)
+  // 20. Mobile (390x844): quiet default, then actual drawer/tab reachability.
   const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'no-preference' });
   const mPage = await mobileCtx.newPage();
   mPage.on('pageerror', e => report.errors.push('mobile pageerror: ' + e.message));
   await mPage.goto(`${BASE}/?intro=0`, { waitUntil: 'domcontentloaded' });
   await waitForReady(mPage);
-  await mPage.evaluate(() => {
-   window.observatory.sandbox.enter();
-   window.observatory.sandbox.setTool('spawn');
-  });
+  await clickUI(mPage, '#play-toggle');
+  await clickUI(mPage, '#enter-sandbox');
+  await mPage.waitForSelector('#sandbox-dock', { state: 'visible' });
+  report.metrics.mobileDefaultLayout = await checkDefaultLayout(mPage, 'mobile');
+  await clickUI(mPage, '[data-tool="spawn"]');
   await mPage.waitForSelector('#sb-spawn-bar', { state: 'visible' });
   await mPage.waitForTimeout(450);
-  const mobileLayout = await mPage.evaluate(() => {
-   const r = document.getElementById('sandbox-dock').getBoundingClientRect();
-   const c = document.getElementById('sb-cam-bar').getBoundingClientRect();
-   return {
-    overflowX: document.documentElement.scrollWidth - window.innerWidth,
-    dockLeft: Math.round(r.left),
-    dockRight: Math.round(r.right),
-    dockBottom: Math.round(r.bottom),
-    camRight: Math.round(c.right),
-    vw: window.innerWidth,
-    vh: window.innerHeight
-   };
-  });
+  const mobileLayout = await measureLayout(mPage);
   report.metrics.mobileLayout = mobileLayout;
   assert.ok(mobileLayout.overflowX <= 1, `mobile sandbox must not overflow horizontally (${mobileLayout.overflowX})`);
   assert.ok(mobileLayout.dockLeft >= 0 && mobileLayout.dockRight <= mobileLayout.vw + 1, 'mobile dock must stay inside viewport');
+  assertViewportLayout(mobileLayout, 'mobile spawn drawer');
   await mPage.screenshot({ path: path.join(OUT, '06-sandbox-mobile.png') });
   report.screenshots.push('06-sandbox-mobile.png');
+  await clickUI(mPage, '[data-tool="orbit"]');
+  await clickUI(mPage, '#sb-overlay-btn');
+  assert.equal(await mPage.locator('#sb-overlay-btn').getAttribute('aria-pressed'), 'true', 'mobile observation drawer must expose working overlay controls');
+  await clickUI(mPage, '#sb-laws-btn');
+  await typeNum(mPage, '#sb-gravity-num', 1.2);
+  assert.equal(await mPage.evaluate(() => window.observatory.sandbox.gravityScale), 1.2, 'mobile laws tab must accept numeric input');
+  await clickUI(mPage, '#sb-scenario-btn');
+  assert.equal(await mPage.locator('#sb-laws-bar').isVisible(), false, 'mobile scenario tab must fold the laws page');
+  await setUISpeed(mPage, 0);
+  await mPage.evaluate(() => window.observatory.sandbox.selectEntity('mingai'));
+  await clickUI(mPage, '#sb-insp-pin');
+  assert.equal(await mPage.locator('#sb-insp-fine-tab').getAttribute('aria-selected'), 'true', 'mobile spatial lock must be reached through the fine tab');
+  await ensureVisible(mPage, '#sb-vec-box');
+  await typeNum(mPage, '#sb-vec-py', 3);
+  assert.equal(await mPage.evaluate(() => window.observatory.sandbox.stats().entities.find(e => e.id === 'mingai').pos[1]), 3, 'mobile vector foldout must update body coordinates');
+  await ensureVisible(mPage, '#sb-pair-box');
+  assert.equal(await mPage.locator('#sb-insp-fine').isVisible(), false, 'mobile pair disclosure must switch back to the common tab');
+  await clickUI(mPage, '#sb-insp-close');
+  await ensureVisible(mPage, '#sb-radar-panel');
+  await ensureVisible(mPage, '#sb-log-panel');
+  await clickUI(mPage, '[data-cam="top"]');
+  report.metrics.mobileExpandedCameraLayout = await measureLayout(mPage);
+  assertViewportLayout(report.metrics.mobileExpandedCameraLayout, 'mobile camera drawer');
+  await closeDisclosure(mPage, '#sb-camera-menu');
+  await closeDisclosure(mPage, '#sb-director-menu');
+  assert.equal(await mPage.locator('#sb-radar-panel').isVisible(), false, 'closing mobile camera menu must fold radar');
+  assert.equal(await mPage.locator('#sb-log-panel').isVisible(), false, 'closing mobile camera menu must fold log');
+  await clickUI(mPage, '[data-tool="grab"]');
+  assert.equal(await mPage.evaluate(() => window.observatory.sandbox.tool), 'grab', 'mobile observation drawer must expose the grab tool');
+  await clickUI(mPage, '#sb-exit-btn');
+  await mPage.waitForFunction(() => window.observatory.sandbox.active === false);
   await mobileCtx.close();
   mark('mobile-sandbox-layout');
 

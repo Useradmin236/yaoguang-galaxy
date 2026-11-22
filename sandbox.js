@@ -24,6 +24,10 @@ import { NOISE_GLSL, PLANET_MASSES, MU_STAR_BASE, STAR_MASS, STAR_RADIUS, DEFAUL
 import { integrateAccelerations, segmentMinDistSq } from './sandbox-physics.js';
 import { createBanner, createCameraBar, createInspector, createDock, closeDockPanels, setDirectorTab, setInspectorTab } from './sandbox-ui.js';
 import { createConservationEngine, createRemnantDisplay } from './sandbox-conservation.js';
+import { createSandboxWeapons } from './sandbox-weapons.js';
+import { createCivilizationEngine } from './sandbox-civilizations.js';
+import { createWeaponControls } from './sandbox-tool-controls.js';
+import { createStrikeController } from './sandbox-strikes.js';
 
 export function createCosmicSandbox({
  THREE,
@@ -48,7 +52,8 @@ export function createCosmicSandbox({
 }) {
  const tone = lookTone(LOOK);
  const rand = makeRand(4099);
- const bodyFactory = createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK, blackHoleFactory: options => createSandboxBlackHoleVisual({ ...options, renderer }) });
+ const bodyFactory = createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK, blackHoleFactory: options => createSandboxBlackHoleVisual({ ...options, renderer, camera }) });
+ const observatoryCivilizations = new Map(bodies.map(b => [b, b.surface?.material?.uniforms?.uCivilization?.value ?? 0]));
 
  const root = new THREE.Group();
  root.name = 'Cosmic Sandbox';
@@ -1210,7 +1215,7 @@ export function createCosmicSandbox({
   enforceBodyCap();
 
   spawnCounter++;
-  const seed = spawnCounter * 17 + 31;
+  const seed = opts.seed ?? spawnCounter * 17 + 31;
   const radius = opts.radius ?? def.radius;
   const mass = opts.mass ?? def.mass;
   const dynVisual = bodyFactory.createVisual(def.id, seed, radius, opts);
@@ -1236,6 +1241,7 @@ export function createCosmicSandbox({
    name: nextNameFor(def, opts.name),
    kind: def.kind,
    subType: def.id,
+   seed,
    isOriginal: false,
    isGasOrIce: !!def.isGasOrIce,
    color: new THREE.Color(colorHex),
@@ -1328,6 +1334,8 @@ export function createCosmicSandbox({
  }
 
  function initSimulation(hostSimTime = lastSimTimeFromHost, spreadOverride = null) {
+  weaponControls.reset(); weapons.reset(); strikes.reset(); civilizations.reset();
+  delete dustEntity.dimensionState; delete dustEntity.pinned; debrisPoints.visible=true;
   conservation.reset();
   clearDynamicEntities();
   clearDebris();
@@ -3159,6 +3167,7 @@ export function createCosmicSandbox({
 
  function onPointerDown(e) {
   if (!active || !sim || e.button !== 0) return;
+  if (weaponControls.pointerDown(e)) { controls.enabled = false; return; }
 
   // PAIRWISE TARGET PICKING: click any other body on canvas to designate Target B!
   if (pairState.pickingTarget && selectedEntity?.alive) {
@@ -3222,6 +3231,7 @@ export function createCosmicSandbox({
 
  function onPointerMove(e) {
   if (!active || !sim) return;
+  if (config.tool === 'weapon' && e.target === renderer.domElement && weaponControls.pointerMove(e)) return;
   spawnDrag.clientX = e.clientX;
   spawnDrag.clientY = e.clientY;
 
@@ -3273,6 +3283,7 @@ export function createCosmicSandbox({
 
  function onPointerUp(e) {
   if (!active || !sim) return;
+  if (weaponControls.pointerUp(e)) { controls.enabled = true; return; }
 
   if (spawnDrag.active) {
    if (spawnDrag.pointerId !== null && e.pointerId !== spawnDrag.pointerId) return;
@@ -3341,6 +3352,8 @@ export function createCosmicSandbox({
   if (e.code === 'Digit1') { setTool('orbit'); return; }
   if (e.code === 'Digit2') { setTool('spawn'); return; }
   if (e.code === 'Digit3') { setTool('grab'); return; }
+  if (e.code === 'Digit4') { setWeapon('particle'); return; }
+  if (e.code === 'Digit5') { setWeapon('foil'); return; }
   if (e.code === 'Escape' && pairState.pickingTarget) {
    pairState.pickingTarget = false;
    renderer.domElement.style.cursor = config.tool === 'grab' ? 'grab' : config.tool === 'spawn' ? 'crosshair' : '';
@@ -4141,6 +4154,7 @@ export function createCosmicSandbox({
  }
 
  function updateDockUI() {
+  for (const btn of dock.querySelectorAll('[data-weapon]')) btn.setAttribute('aria-pressed',String(config.tool==='weapon'&&btn.dataset.weapon===weaponControls.tool));
   for (const btn of dock.querySelectorAll('[data-tool]')) {
    btn.setAttribute('aria-pressed', String(btn.dataset.tool === config.tool));
   }
@@ -4495,6 +4509,7 @@ export function createCosmicSandbox({
  }
 
  function setTool(tool) {
+  weaponControls.reset();
   closeDockPanels(dock);
   config.tool = tool === 'grab' ? 'grab' : tool === 'spawn' ? 'spawn' : 'orbit';
   if (config.tool === 'spawn') {
@@ -4507,6 +4522,7 @@ export function createCosmicSandbox({
    spawnDrag.hoverValid = false;
    aimHud.hidden = true;
   }
+  controls.enabled = true;
   renderer.domElement.style.cursor = config.tool === 'grab' ? 'grab' : config.tool === 'spawn' ? 'crosshair' : '';
   updateDockUI();
  }
@@ -4514,6 +4530,7 @@ export function createCosmicSandbox({
  function setSpawnType(typeId) {
   if (!SPAWN_CATALOG.some(c => c.id === typeId)) return;
   config.spawnType = typeId;
+  weaponControls.reset();
   config.showScenarios = false;
   config.showLaws = false;
   if (config.tool !== 'spawn') config.tool = 'spawn';
@@ -4633,7 +4650,7 @@ export function createCosmicSandbox({
   updateInspectorUI();
  }
 
- function saveSnapshot() {
+ function saveSnapshot(silent = false) {
   if (!active || !sim) return false;
   savedSnapshot = {
    config: {
@@ -4644,14 +4661,30 @@ export function createCosmicSandbox({
     drag: config.drag,
     collisionMode: config.collisionMode,
     allowBreakup: config.allowBreakup,
+    conservation: config.conservation,
+    timeScale: config.timeScale,
     scenario: config.scenario
    },
    spreadUsed: sim.spreadUsed,
+   simTime, simAge, spawnCounter,
+   conservationState: conservation.capture(),
+   civilizationState: civilizations.serialize(),
+   eventLog: eventLog.map(event => ({...event})),
+   tools: {
+    portals: weapons.portals.map(p => ({pos:p.pos.toArray(),normal:p.normal.toArray()})),
+    particles: weapons.particles.map(p => ({pos:p.pos.toArray(),vel:p.vel.toArray(),energy:p.energy,age:p.age}))
+   },
+   dust: {pos:Array.from(dPos),vel:Array.from(dVel),life:Array.from(dLife),maxLife:Array.from(dMaxLife),heat:Array.from(dHeat)},
    entities: sim.entities.map(e => ({
     id: e.id,
     name: e.name,
     kind: e.kind,
     subType: e.subType,
+    seed: e.seed,
+    ecology: e.dynVisual?.ecology?.id,
+    storedThermal: e.storedThermal,
+    bindingEnergy: e.bindingEnergy,
+    tempHold: e.tempHold,
     isOriginal: e.isOriginal,
     alive: e.alive,
     status: e.status,
@@ -4678,14 +4711,14 @@ export function createCosmicSandbox({
     colorHex: `#${e.color.getHexString()}`
    }))
   };
-  showBanner('📷 阵型快照已保存', `已定格 ${savedSnapshot.entities.filter(x => x.alive).length} 颗天体的坐标、速度与全部物理参数`, 'info');
+  if (!silent) showBanner('📷 阵型快照已保存', `已定格 ${savedSnapshot.entities.filter(x => x.alive).length} 颗天体的坐标、速度与全部物理参数`, 'info');
   updateDockUI();
   return true;
  }
 
- function restoreSnapshot() {
-  if (!active || !savedSnapshot) return false;
-  const snap = savedSnapshot;
+ function restoreSnapshot(privateSnapshot = null, silent = false) {
+  if (!active || !(privateSnapshot || savedSnapshot)) return false;
+  const snap = privateSnapshot || savedSnapshot;
   Object.assign(config, snap.config);
   initSimulation(lastSimTimeFromHost, snap.spreadUsed);
 
@@ -4715,6 +4748,7 @@ export function createCosmicSandbox({
    ent.noBreakup = rec.noBreakup;
    ent.pinned = rec.pinned;
    ent.isChthonian = !!rec.isChthonian;
+   ent.storedThermal = rec.storedThermal; ent.bindingEnergy = rec.bindingEnergy; ent.tempHold = rec.tempHold || 0;
    if (rec.impactRing) attachOrBoostDebrisRing(ent, { ...rec.impactRing, silent: true });
    ent.baseSpeed = ent.vel.length();
    ent.peakSpeed = ent.baseSpeed;
@@ -4733,7 +4767,7 @@ export function createCosmicSandbox({
     temperature: rec.temperature,
     noBreakup: rec.noBreakup,
     pinned: rec.pinned,
-    colorHex: rec.colorHex
+    colorHex: rec.colorHex, seed: rec.seed, ecology: rec.ecology
    });
    if (ent) {
     ent.targetRadius = rec.targetRadius;
@@ -4741,6 +4775,7 @@ export function createCosmicSandbox({
     ent.lavaHeat = rec.lavaHeat;
     ent.mergedCount = rec.mergedCount;
     ent.isChthonian = !!rec.isChthonian;
+    ent.storedThermal = rec.storedThermal; ent.bindingEnergy = rec.bindingEnergy; ent.tempHold = rec.tempHold || 0;
     if (rec.impactRing) attachOrBoostDebrisRing(ent, { ...rec.impactRing, silent: true });
    }
   }
@@ -4749,7 +4784,18 @@ export function createCosmicSandbox({
   applyVisualPoses(0);
   updateDockUI();
   updateInspectorUI();
-  showBanner('↺ 已回滚阵型快照', `恢复 ${sim.entities.filter(e => e.alive).length} 颗天体与物理法则状态`, 'reset');
+  simTime = snap.simTime ?? simTime; simAge = snap.simAge ?? simAge; spawnCounter = snap.spawnCounter ?? spawnCounter;
+  if (snap.conservationState) conservation.restore(snap.conservationState);
+  if (snap.civilizationState) civilizations.restore(snap.civilizationState, sim.entities);
+  if (snap.dust) { dPos.set(snap.dust.pos); dVel.set(snap.dust.vel); dLife.set(snap.dust.life); dMaxLife.set(snap.dust.maxLife); dHeat.set(snap.dust.heat); }
+  for (const portal of snap.tools?.portals || []) weapons.placePortal(new THREE.Vector3(...portal.pos),new THREE.Vector3(...portal.normal));
+  for (const particle of snap.tools?.particles || []) {
+   weapons.launchParticle(new THREE.Vector3(...particle.pos),new THREE.Vector3(...particle.pos).add(new THREE.Vector3(...particle.vel)),{energy:particle.energy});
+   const p=weapons.particles.at(-1);p.vel.set(...particle.vel);p.age=particle.age;
+  }
+  eventLog.splice(0,eventLog.length,...(snap.eventLog || []));renderEventLogUI();
+  applyVisualPoses(0);remnantDisplay.update();
+  if (!silent) showBanner('↺ 已回滚阵型快照', `恢复 ${sim.entities.filter(e => e.alive).length} 颗天体与物理法则状态`, 'reset');
   return true;
  }
 
@@ -5008,7 +5054,7 @@ export function createCosmicSandbox({
   dynamicLabelsEl.hidden = false;
   compassEl.hidden = false;
   edgeMarkersEl.hidden = false;
-  config.radarOpen = innerWidth >= 1080;
+  config.radarOpen = false;
   config.logOpen = false;
   document.body.dataset.sandbox = 'true';
 
@@ -5049,6 +5095,7 @@ export function createCosmicSandbox({
   resetStellarLighting(lightPosition);
   for (const pv of planetVisuals) {
    const b = pv.body;
+   if (b.surface.material.uniforms.uCivilization) b.surface.material.uniforms.uCivilization.value = observatoryCivilizations.get(b) || 0;
    b.root.visible = true;
    b.root.scale.set(1, 1, 1);
    b.root.quaternion.identity();
@@ -5101,6 +5148,7 @@ export function createCosmicSandbox({
   active = false;
   setHudHidden(false);
   conservation.reset();
+  weaponControls.reset(); weapons.reset(); strikes.reset(); civilizations.reset();
   root.visible = false;
   rocheVeil.visible = false;
   hoverRing.visible = false;
@@ -5196,6 +5244,7 @@ export function createCosmicSandbox({
   // True 0.001x .. 1000x time scaling backed by adaptive Verlet substeps + CCD!
   const dtCap = effectiveScale > 100 ? 10.0 : 3.6;
   const dtSim = (!paused && !reducedMotion && effectiveScale > 0) ? Math.min(dtReal * effectiveScale, dtCap) : 0;
+  const framePositions = dtSim > 0 ? new Map([...sim.entities,...conservation.fragments].map(e => [e,e.pos.clone()])) : null;
   if (dtSim > 0) {
    simTime += dtSim;
    const hostStep = config.conservation ? conservation.beginHostStep() : null;
@@ -5213,6 +5262,13 @@ export function createCosmicSandbox({
 
   bodyFactory.updateLighting(sim.entities, { referencePosition: controls.target });
   applyVisualPoses(dtReal);
+  if (framePositions) for (const e of [...sim.entities,...conservation.fragments]) if (framePositions.has(e)) { if (!e.prevPos) e.prevPos = new THREE.Vector3(); e.prevPos.copy(framePositions.get(e)); }
+  if(activeDebrisCount) {dustEntity.pos.set(0,0,0);dustEntity.vel.set(0,0,0);let count=0;for(let i=0;i<MAX_DEBRIS;i++)if(dLife[i]>0){dustEntity.pos.add(new THREE.Vector3(dPos[i*3],dPos[i*3+1],dPos[i*3+2]));count++;}if(count)dustEntity.pos.divideScalar(count);}
+  weapons.update(dtSim, {remnants: conservation.fragments});
+  for(const e of [...sim.entities,dustEntity])if(e.dimensionState)for(const v of visualsFor(e))v.visible=false;
+  strikes.update(dtSim);
+  civilizations.update(dtSim, sim.entities);
+  weaponControls.update();
   remnantDisplay.update();
   updateCameraMotion(dtReal);
 
@@ -5338,6 +5394,8 @@ export function createCosmicSandbox({
    conservation: conservation.stats(),
    fieldMass: sim.entities.filter(e => e.alive).reduce((m,e) => m + e.mass, 0) + conservation.stats().mass,
    hudHidden: config.hudHidden,
+   weapons: weapons.stats(),
+   civilizations: civilizations.getState(),
    bhFlare: +(sim.bh?.flare || 0).toFixed(3),
    starAlive: !!sim.star?.alive,
    bhAlive: !!sim.bh?.alive,
@@ -5383,6 +5441,9 @@ export function createCosmicSandbox({
     criticalSpin: Number.isFinite(criticalSpinFor(e)) ? +criticalSpinFor(e).toFixed(3) : null,
     spinRatio: +(e._spinRatio || 0).toFixed(2),
     temperature: Math.round(e.temperature || 0),
+    civilizationLevel: e.civilizationLevel || 0,
+    dimensionState: e.dimensionState || null,
+    portalTransits: e.portalTransits || 0,
     noBreakup: !!e.noBreakup,
     pinned: !!e.pinned,
     hasImpactRing: !!e.impactRing,
@@ -5402,7 +5463,7 @@ export function createCosmicSandbox({
   },
   getExternal: () => (sim?.entities || []).filter(e => e.alive && !e.dimensionState),
   onEvent: (title, detail, kind) => announceEvent(title, detail, kind),
-  onAbsorb: body => { body.targetRadius = visualRadiusFor(body.kind, body.mass, body.radius); if (body === sim?.bh) config.bhMass = body.mass; },
+  onAbsorb: body => { body.targetRadius = body.radius; if (body === sim?.bh) config.bhMass = body.mass; },
   onBirth: rec => {
    if (!sim || sim.entities.filter(e => e.alive && !e.isOriginal).length >= MAX_ALIVE_BODIES) return null;
    const born = spawnSingleEntity(rec.type, rec.pos, rec.vel, { mass: rec.mass, radius: rec.radius, temperature: rec.temperature, noBreakup: true, ecology: rec.type === 'rocky' ? 'lava' : undefined, name: '余烬 · 新生原星' });
@@ -5411,6 +5472,32 @@ export function createCosmicSandbox({
   }
  });
  const remnantDisplay = createRemnantDisplay({THREE, parent: root, engine: conservation});
+
+ const dustEntity={id:'visual-dust',name:'游离尘埃',kind:'dust',mass:0,radius:2,alive:true,pos:new THREE.Vector3(),vel:new THREE.Vector3()};
+ function visualsFor(e) {
+  if(e===dustEntity)return [debrisPoints];
+  if(e.cloud!=null){
+   if(!e.dimensionVisual)e.dimensionVisual=new THREE.Mesh(remnantDisplay.mesh.geometry,remnantDisplay.mesh.material);
+   e.dimensionVisual.position.copy(e.pos);e.dimensionVisual.scale.setScalar(e.radius);e.dimensionVisual.updateMatrixWorld(true);return [e.dimensionVisual];
+  }
+  const list=e.dynVisual?[e.dynVisual.root]:e.body?[e.body.root,...e.body.moons.map(m=>m.mesh)]:e.id==='yaoguang'?[star,corona,halo]:e.kind==='bh'&&e.isOriginal?[blackHole.root]:[];
+  if(e.impactRing?.mesh)list.push(e.impactRing.mesh);
+  return list.filter(Boolean);
+ }
+ function capturePrivate() { const userSlot=savedSnapshot;saveSnapshot(true);const point=savedSnapshot;savedSnapshot=userSlot;return point; }
+ const civilizations=createCivilizationEngine({getVisual:e=>e.dynVisual||e.body?.surface,getTemperature:e=>equilibriumTempAt(e.pos,e),getThreat:e=>weapons.isFoilThreatened(e),onEvent:(title,detail,kind)=>announceEvent(title,detail,kind)});
+ const strikes=createStrikeController({THREE,spawnDebris,spawnShockwave,detonate:id=>detonateBody(id),onDisaster:(e,event)=>civilizations.notifyDisaster(e,event),onEvent:(title,detail,kind)=>announceEvent(title,detail,kind),getConservation:()=>config.conservation?conservation:null});
+ const weapons=createSandboxWeapons({THREE,parent:root,camera,getEntities:()=>[...(sim?.entities||[]),...(activeDebrisCount?[dustEntity]:[])],getVisuals:visualsFor,
+  onStrike:strikes.strike,onFlatten:e=>civilizations.notifyDisaster(e,{reason:'空间降维',instant:true}),
+  onTransit:e=>{if(e.dynVisual)e.dynVisual.root.position.copy(e.pos);if(e.body)e.body.root.position.copy(e.pos);},
+  capture:capturePrivate,restore:point=>restoreSnapshot(point,true),onEvent:(title,detail,kind)=>announceEvent(title,detail,kind)});
+ const weaponControls=createWeaponControls({THREE,parent:root,camera,canvas:renderer.domElement,pickEntity:pickSandboxEntity,rayToPlane,getTilt:()=>Number(dock.querySelector('#sb-foil-tilt').value),launchParticle:weapons.launchParticle,placeFoil:weapons.placeFoil,placePortal:weapons.placePortal,onLaunch:()=>triggerBulletTime(.16,.35)});
+ function setWeapon(weapon) {
+  if(!['particle','foil','wormhole'].includes(weapon))return;
+  closeDockPanels(dock);endDrag(false);config.tool='weapon';selectEntity(null);controls.enabled=true;weaponControls.select(weapon);updateDockUI();
+ }
+ dock.querySelectorAll('[data-weapon]').forEach(button=>button.onclick=()=>setWeapon(button.dataset.weapon));
+ dock.querySelector('#sb-restore-dimensions').onclick=()=>weapons.restoreDimensions();
 
  const {triggerSupernovaAt, handleStarStarCollision, handleStellarTDE, handleBlackHoleMerger, handleKilonova, handleNeutronBlackHole, disruptPlanetTDE, handleElasticBounce, triggerTypeIaSupernova, triggerSpinBreakup, pairKeyFor, handleGrazingStrip, handlePlanetImpact, handleStellarImpact, checkMassCollapse, detonateBody, stepPhysics, stepDebris}=createSandboxDynamics({
   MAX_DEBRIS, THREE, announceEvent, applyBlastImpulse, attachOrBoostDebrisRing, baseBhRadius, bhVisualScale, computeAccelerations, condenseImpactMoonlet, config, criticalSpinFor, dColAttr, dHeat, dHeatAttr, dLife, dLifeAttr, dMaxLife, dPos, dPosAttr, dSizeAttr, dVel, drag, equilibriumTempAt, followBody, gUnit, hideEntityVisual, conservation, isCompactKind, isLightKind, pairCooldowns, rand, rocheRadiusFor, segmentMinDistSq, selectEntity, singularityDef, spawnDebris, spawnShockwave, spawnSingleEntity, stats, stellarRocheRadius, stripToChthonianCore, syncBhMassSliderBounds, triggerBulletTime, triggerGravityWave, triggerPhenomenon, typeCounters, unlockEgg, unlockedEggs, vA, vB, vC, vD, vUp,
@@ -5476,6 +5563,11 @@ export function createCosmicSandbox({
   setTool,
   setHudHidden,
   setConservation,
+  setWeapon,
+  fireParticle: (from,to,options) => weapons.launchParticle(new THREE.Vector3(...from), new THREE.Vector3(...to),options),
+  placeFoil: (position,options) => weapons.placeFoil(new THREE.Vector3(...position),options),
+  placePortal: (position,normal=[1,0,0]) => weapons.placePortal(new THREE.Vector3(...position),new THREE.Vector3(...normal)),
+  restoreDimensions: () => weapons.restoreDimensions(),
   setSpawnType,
   setSpawnMode,
   setSpawnRetrograde,

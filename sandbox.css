@@ -558,6 +558,8 @@ body[data-sandbox='true'][data-sandbox-hud='hidden'] #sandbox-dock .sb-drawer { 
 body[data-sandbox='true'][data-sandbox-hud='hidden'] #sandbox-dock .sb-bar { border-color: transparent; background: transparent; backdrop-filter: none; box-shadow: none; }
 body[data-sandbox='true'][data-sandbox-hud='hidden'] #sandbox-dock :is(.sb-mode-group, .sb-speed-group, .sb-divider, .sb-actions > :not(#sb-hud-btn)) { visibility: hidden; pointer-events: none; }
 body[data-sandbox='true'][data-sandbox-hud='hidden'] #sb-hud-btn { color: #dbbc86; border-color: #dbbc8655; background: #060b1680; }
+.sb-weapon-aim { position: fixed; z-index: 23; max-width: 220px; pointer-events: none; padding: 7px 10px; border: 1px solid #75b9db38; border-radius: 4px; color: #c5e6f5; background: #06101bd9; font: 11px/1.6 'Noto Sans SC', sans-serif; }
+body[data-sandbox-hud='hidden'] #sb-weapon-aim { visibility: hidden; }
 body[data-look='atlas'] :is(.sb-bar, .sb-drawer, .sb-camera-body, #sb-inspector) { border-radius: 2px; }
 body[data-look='nebula'] :is(.sb-bar, .sb-drawer, .sb-camera-body, #sb-inspector) { --sb-glass: rgba(13, 12, 26, .94); }
 body[data-look='cinema'] :is(.sb-bar, .sb-drawer, .sb-camera-body, #sb-inspector) { --sb-line: rgba(219, 188, 134, .24); }

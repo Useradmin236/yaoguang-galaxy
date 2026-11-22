@@ -972,7 +972,7 @@ export function createSandboxDynamics(runtime){
   for (let s = 0; s < substeps; s++) {
    // 1. Velocity Verlet position update (saving prevPos for Swept-Segment CCD!)
    for (const e of runtime.sim.entities) {
-    if (!e.alive) continue;
+    if (!e.alive || e.dimensionState) continue;
     e.prevPos.copy(e.pos);
     if (drag.target === e) continue;
     if (e.pinned) {
@@ -1129,16 +1129,16 @@ export function createSandboxDynamics(runtime){
    const ents = runtime.sim.entities;
    for (let i = 0; i < ents.length; i++) {
     const a = ents[i];
-    if (!a.alive) continue;
+    if (!a.alive || a.dimensionState) continue;
     a._maxTidalThisStep = 0;
    }
 
    for (let i = 0; i < ents.length; i++) {
     const a = ents[i];
-    if (!a.alive) continue;
+    if (!a.alive || a.dimensionState) continue;
     for (let j = i + 1; j < ents.length; j++) {
      const b = ents[j];
-     if (!b.alive) continue;
+     if (!b.alive || b.dimensionState) continue;
      if (!a.alive) break;
 
      const seg = segmentMinDistSq(a.prevPos, a.pos, b.prevPos, b.pos);
@@ -1385,7 +1385,7 @@ export function createSandboxDynamics(runtime){
 
    // Decay tidal stress smoothly for bodies outside Roche zones
    for (const e of ents) {
-    if (!e.alive) continue;
+    if (!e.alive || e.dimensionState) continue;
     if ((e._maxTidalThisStep || 0) > 0.005) {
      e.tidalStress = Math.max((e.tidalStress || 0) * Math.exp(-h * 2.5), e._maxTidalThisStep);
     } else {
@@ -1398,7 +1398,7 @@ export function createSandboxDynamics(runtime){
   // Update system barycenter & barycenter velocity across all alive bodies
   let sumM = 0, bx = 0, by = 0, bz = 0, vx = 0, vy = 0, vz = 0;
   for (const e of runtime.sim.entities) {
-   if (!e.alive) continue;
+   if (!e.alive || e.dimensionState) continue;
    sumM += e.mass;
    bx += e.pos.x * e.mass; by += e.pos.y * e.mass; bz += e.pos.z * e.mass;
    vx += e.vel.x * e.mass; vy += e.vel.y * e.mass; vz += e.vel.z * e.mass;

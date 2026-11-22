@@ -161,11 +161,12 @@ export function createConservationEngine({
  }
  function kick(h,ext){
   for(let i=0;i<fragments.length;i++)for(let j=i+1;j<fragments.length;j++){
-   const a=fragments[i],b=fragments[j],{r2,strength}=kernel(a,b),d=b.pos.clone().sub(a.pos);
+   const a=fragments[i],b=fragments[j];if(a.dimensionState||b.dimensionState)continue;const {r2,strength}=kernel(a,b),d=b.pos.clone().sub(a.pos);
    const impulse=d.multiplyScalar(h*strength*a.mass*b.mass/Math.pow(r2,1.5));
    a.vel.addScaledVector(impulse,1/a.mass);b.vel.addScaledVector(impulse,-1/b.mass);
   }
   for(const b of ext)for(const f of fragments){
+   if(f.dimensionState)continue;
    const {r2,strength}=kernel(f,b),impulse=b.pos.clone().sub(f.pos).multiplyScalar(h*strength*f.mass*b.mass/Math.pow(r2,1.5));
    f.vel.addScaledVector(impulse,1/f.mass);
    if(!b.pinned)b.vel.addScaledVector(impulse,-1/b.mass);
@@ -215,7 +216,7 @@ export function createConservationEngine({
   try{
   for(let k=0;remaining>0&&k<512;k++){
    const ext=external(),h=timeStep(remaining,ext,512-k),before=totals(scene());
-   kick(h*.5,ext);for(const f of fragments){f.pos.addScaledVector(f.vel,h);f.age+=h;}
+   kick(h*.5,ext);for(const f of fragments)if(!f.dimensionState){f.pos.addScaledVector(f.vel,h);f.age+=h;}
    kick(h*.5,ext);
    const error=totals(scene()).energy-before.energy;
    // Includes error from the host/fragment operator split: this engine kicks,
@@ -224,6 +225,7 @@ export function createConservationEngine({
    clock+=h;remaining=Math.max(0,remaining-h);
    for(let i=0;i<fragments.length;i++)for(let j=fragments.length-1;j>i;j--){
     const a=fragments[i],b=fragments[j];
+    if(a.dimensionState||b.dimensionState)continue;
     if(a.pos.distanceToSquared(b.pos)<(a.radius+b.radius)**2){
      gathering(new Set([...Object.keys(a.origins),...Object.keys(b.origins)]));
      mergeIn(fragments,a,b,'collision',scene,accounts);
@@ -234,7 +236,7 @@ export function createConservationEngine({
     if(members.length>1&&spreadOf(members)<c.initialSpread*.72)gathering([id]);
    }
    for(let i=fragments.length-1;i>=0;i--){
-    const f=fragments[i];
+    const f=fragments[i];if(f.dimensionState)continue;
     const radiation=Math.max(0,heat(f)-f.mass*heatCapacity*ambientTemperature)*(-Math.expm1(-coolingRate*h));
     setHeat(f,heat(f)-radiation);accounts.radiated+=radiation;
     const absorber=external().find(b=>!b.pinned&&b.pos.distanceToSquared(f.pos)<=(b.radius+f.radius*.4)**2);
@@ -518,8 +520,9 @@ export function createRemnantDisplay({THREE,parent,engine}){
  const positions=new Float32Array(64*3),geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));
  const points=new THREE.Points(geometry,new THREE.PointsMaterial({color:0xffb86e,size:2.8,transparent:true,opacity:.45,depthWrite:false,blending:THREE.AdditiveBlending}));points.frustumCulled=false;parent.add(points);
  function update(){
-  mesh.count=engine.fragments.length;geometry.setDrawRange(0,mesh.count);
-  engine.fragments.forEach((f,i)=>{dummy.position.copy(f.pos);dummy.scale.setScalar(f.radius);dummy.rotation.set(f.age*.4,i*.8,f.age*.2);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);color.setRGB(1,.25+Math.min(.5,f.thermal/Math.max(f.mass*30,.01)),.035);mesh.setColorAt(i,color);f.pos.toArray(positions,i*3);});
+  const visible=engine.fragments.filter(f=>!f.dimensionState);
+  mesh.count=visible.length;geometry.setDrawRange(0,mesh.count);
+  visible.forEach((f,i)=>{dummy.position.copy(f.pos);dummy.scale.setScalar(f.radius);dummy.rotation.set(f.age*.4,i*.8,f.age*.2);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);color.setRGB(1,.25+Math.min(.5,f.thermal/Math.max(f.mass*30,.01)),.035);mesh.setColorAt(i,color);f.pos.toArray(positions,i*3);});
   mesh.instanceMatrix.needsUpdate=true;if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;geometry.attributes.position.needsUpdate=true;
  }
  return {mesh,points,update,dispose(){parent.remove(mesh,points);mesh.geometry.dispose();mesh.material.dispose();geometry.dispose();points.material.dispose();}};

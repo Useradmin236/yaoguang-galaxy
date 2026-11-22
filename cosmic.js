@@ -1,3 +1,5 @@
+import { createBlackHoleOptics } from './blackhole-optics.js';
+
 // Deep-space singularities and extreme cosmic phenomena for Yaoguang Observatory.
 // Keeps the observatory's restrained aesthetic across all four looks, HDR and LDR.
 
@@ -185,293 +187,24 @@ export function singularityPortraitDataUrl() {
  return cachedPortrait;
 }
 
-export function createBlackHole({ THREE, scene, LOOK, hdrBoost }) {
+export function createBlackHole({ THREE, scene, LOOK = {}, hdrBoost = { value: 0 }, quality = 'auto' }) {
  const tone = lookTone(LOOK);
  const root = new THREE.Group();
  root.name = 'Singularity Guixu';
  scene.add(root);
 
- const tiltGroup = new THREE.Group();
- tiltGroup.rotation.set(SINGULARITY.tilt, 0, SINGULARITY.roll);
- root.add(tiltGroup);
-
  const R = SINGULARITY.radius;
-
- // 1. Pure dark event horizon with a razor-thin Fresnel photon ring.
- const horizonUniforms = {
-  uTime: { value: 0 },
-  uHdr: hdrBoost,
-  uRingColor: { value: new THREE.Vector3(...tone.ring) },
-  uHotColor: { value: new THREE.Vector3(...tone.hot) },
-  uPulse: { value: 0 }
- };
- const horizonMat = new THREE.ShaderMaterial({
-  uniforms: horizonUniforms,
-  vertexShader: `
-   varying vec3 vNormal;
-   varying vec3 vWorld;
-   varying vec3 vLocal;
-   void main(){
-    vLocal=position;
-    vNormal=normalize(mat3(modelMatrix)*normal);
-    vWorld=(modelMatrix*vec4(position,1.)).xyz;
-    gl_Position=projectionMatrix*viewMatrix*vec4(vWorld,1.);
-   }`,
-  fragmentShader: `
-   precision highp float;
-   varying vec3 vNormal;
-   varying vec3 vWorld;
-   varying vec3 vLocal;
-   uniform float uTime,uHdr,uPulse;
-   uniform vec3 uRingColor,uHotColor;
-   ${NOISE_GLSL}
-   void main(){
-    vec3 N=normalize(vNormal);
-    vec3 V=normalize(cameraPosition-vWorld);
-    float mu=max(dot(N,V),0.);
-    float razor=exp(-pow((mu-.11)*24.,2.));
-    float rim=pow(1.-mu,12.);
-    float shimmer=.9+.1*noise3(normalize(vLocal)*11.+vec3(uTime*.3,0.,-uTime*.2));
-    vec3 col=vec3(0.);
-    vec3 edgeCol=mix(uRingColor,uHotColor,.35+uPulse*.3);
-    col+=edgeCol*(razor*.62+rim*.32)*shimmer*(1.+uPulse*.55)*mix(.85,1.08,uHdr);
-    gl_FragColor=vec4(col,1.);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-   }`
+ const optics = createBlackHoleOptics({
+  THREE, radius: R, LOOK, hdrBoost, quality,
+  tilt: SINGULARITY.tilt, roll: SINGULARITY.roll, seed: 4217,
+  pickData: { planet: SINGULARITY.id, moon: null }
  });
- const surface = new THREE.Mesh(new THREE.SphereGeometry(R, 64, 40), horizonMat);
- surface.name = 'Event horizon';
- surface.userData = { planet: SINGULARITY.id, moon: null };
- root.add(surface);
+ root.add(optics.root);
+ const tiltGroup = optics.tilt;
+ const surface = optics.surface;
+ const pickProxy = optics.pickProxy;
 
- // Invisible slightly larger pick sphere so clicking the disk/photon halo selects Guixu smoothly.
- const pickProxy = new THREE.Mesh(
-  new THREE.SphereGeometry(R * 2.4, 24, 16),
-  new THREE.MeshBasicMaterial({ visible: false })
- );
- pickProxy.userData = { planet: SINGULARITY.id, moon: null };
- root.add(pickProxy);
-
- // 2. Relativistic thin accretion disk with domain-warped spiral filaments and Doppler beaming.
- const diskInner = R * 1.28;
- const diskOuter = R * 4.6;
- const diskUniforms = {
-  uTime: { value: 0 },
-  uHdr: hdrBoost,
-  uInner: { value: diskInner },
-  uOuter: { value: diskOuter },
-  uHot: { value: new THREE.Vector3(...tone.hot) },
-  uMid: { value: new THREE.Vector3(...tone.mid) },
-  uCool: { value: new THREE.Vector3(...tone.cool) },
-  uPalette: { value: new THREE.Vector3(...(LOOK.palette || [1, 1, 1])) },
-  uDiagram: { value: LOOK.diagram ? 1 : 0 },
-  uPulse: { value: 0 },
-  uAxis: { value: new THREE.Vector3(0, 1, 0) }
- };
- const diskMat = new THREE.ShaderMaterial({
-  uniforms: diskUniforms,
-  transparent: true,
-  depthWrite: false,
-  side: THREE.DoubleSide,
-  blending: THREE.AdditiveBlending,
-  vertexShader: `
-   varying vec3 vLocal;
-   varying vec3 vWorld;
-   varying vec3 vCenter;
-   void main(){
-    vLocal=position;
-    vWorld=(modelMatrix*vec4(position,1.)).xyz;
-    vCenter=(modelMatrix*vec4(0.,0.,0.,1.)).xyz;
-    gl_Position=projectionMatrix*viewMatrix*vec4(vWorld,1.);
-   }`,
-  fragmentShader: `
-   precision highp float;
-   varying vec3 vLocal;
-   varying vec3 vWorld;
-   varying vec3 vCenter;
-   uniform float uTime,uHdr,uInner,uOuter,uDiagram,uPulse;
-   uniform vec3 uHot,uMid,uCool,uPalette,uAxis;
-   ${NOISE_GLSL}
-   void main(){
-    float r=length(vLocal.xy);
-    float u=clamp((r-uInner)/(uOuter-uInner),0.,1.);
-    if(u<=.001||u>=.999)discard;
-
-    float ang=atan(vLocal.y,vLocal.x);
-    float shear=1.2/pow(u+.24,1.05);
-    float spinRate=.24+uPulse*.32;
-    float spiral=ang+uTime*spinRate*shear-log(u+.14)*5.2;
-    vec3 p1=vec3(cos(spiral)*(1.4+u*3.2),sin(spiral)*(1.4+u*3.2),u*5.5-uTime*.06);
-    float warp=fbm3(p1);
-    float spiral2=spiral+warp*2.1;
-    vec3 p2=vec3(cos(spiral2)*(2.2+u*4.6),sin(spiral2)*(2.2+u*4.6),u*11.5+warp*1.8);
-    float streams=fbm3(p2);
-    float micro=noise3(p2*2.4+vec3(0.,0.,uTime*.1));
-
-    float onset=smoothstep(0.,.065,u);
-    float fade=pow(1.-smoothstep(.08,1.,u),2.1);
-    float lanes=smoothstep(.24,.82,streams*.72+warp*.28);
-    float wisps=.42+.58*lanes*(.72+.28*micro);
-    float density=onset*fade*wisps;
-
-    vec3 rel=normalize(vWorld-vCenter);
-    vec3 tangent=normalize(cross(uAxis,rel));
-    vec3 viewDir=normalize(cameraPosition-vWorld);
-    float approach=dot(tangent,viewDir);
-    float doppler=pow(clamp(1.+approach*.46,.46,1.56),1.38);
-
-    // Accreting stellar plasma shifts inner disk hotter & slightly blue-white when feeding.
-    vec3 hotTone=mix(uHot,vec3(.82,.93,1.),uPulse*.45);
-    vec3 col=mix(hotTone,uMid,smoothstep(.02,.28,u));
-    col=mix(col,uCool,smoothstep(.30,.85,u));
-    col=mix(col,col*vec3(.88,.96,1.15),smoothstep(0.,.75,approach)*.36);
-    col=mix(col,col*vec3(1.12,.82,.68),smoothstep(0.,.75,-approach)*.36);
-
-    float isco=exp(-pow((u-.035)*32.,2.));
-    col+=hotTone*isco*(.48+uPulse*.38);
-
-    if(uDiagram>.5){
-     float ticks=exp(-pow(fract(u*4.)-.5,2.)*1200.)*.18;
-     col+=vec3(.55,.84,1.)*ticks*fade;
-    }
-
-    float gain=doppler*(1.+uPulse*.55)*mix(.76,.96,uHdr);
-    vec3 finalCol=col*uPalette*gain*(.44+isco*.52);
-    float alpha=clamp(density*(.74+uPulse*.18)+isco*.30,0.,1.);
-    gl_FragColor=vec4(finalCol,alpha);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-   }`
- });
- const disk = new THREE.Mesh(new THREE.RingGeometry(diskInner, diskOuter, 180, 14), diskMat);
- disk.rotation.x = -Math.PI / 2;
- disk.name = 'Accretion disk';
- tiltGroup.add(disk);
-
- // 3. Gravitationally lensed back-disk arches.
- const lensUniforms = {
-  uTime: { value: 0 },
-  uHdr: hdrBoost,
-  uHot: { value: new THREE.Vector3(...tone.hot) },
-  uMid: { value: new THREE.Vector3(...tone.mid) },
-  uRing: { value: new THREE.Vector3(...tone.ring) },
-  uTiltSign: { value: 0.2 },
-  uPulse: { value: 0 }
- };
- const lensMat = new THREE.ShaderMaterial({
-  uniforms: lensUniforms,
-  transparent: true,
-  depthWrite: false,
-  blending: THREE.AdditiveBlending,
-  vertexShader: `
-   varying vec2 vUv;
-   void main(){
-    vUv=uv;
-    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
-   }`,
-  fragmentShader: `
-   precision highp float;
-   varying vec2 vUv;
-   uniform float uTime,uHdr,uTiltSign,uPulse;
-   uniform vec3 uHot,uMid,uRing;
-   ${NOISE_GLSL}
-   void main(){
-    vec2 p=(vUv-.5)*2.;
-    float r=length(p);
-    if(r>.98)discard;
-
-    float rs=.267;
-    if(r<rs*1.005)discard;
-
-    float ang=atan(p.y,p.x);
-    float ny=p.y/max(r,.0001);
-    float nx=p.x/max(r,.0001);
-
-    float photon=exp(-pow((r-rs*1.045)/(rs*.036),2.));
-
-    float asym=1.+ny*uTiltSign*.16;
-    float archRadius=rs*(1.12+.18*abs(ny))*asym;
-    float archWidth=rs*(.11+.14*abs(ny));
-    float archMask=smoothstep(.18,.82,abs(ny));
-    float arch=exp(-pow((r-archRadius)/archWidth,2.))*archMask;
-
-    float flowA=ang+uTime*(.20+uPulse*.22);
-    float streak=fbm3(vec3(cos(flowA)*3.4,sin(flowA)*3.4,r*14.-uTime*.14));
-    arch*=.42+.75*smoothstep(.28,.82,streak);
-
-    float doppler=clamp(1.-nx*.42,.54,1.44);
-    float softAura=exp(-max(r-rs,0.)*8.5)*(.095+uPulse*.07);
-    float edgeFade=1.-smoothstep(.68,.96,r);
-
-    vec3 hotTone=mix(uHot,vec3(.82,.94,1.),uPulse*.4);
-    vec3 col=mix(uMid,hotTone,clamp(photon*.75+streak*.3,0.,1.));
-    col=mix(col,uRing,photon*.55);
-    float intensity=(photon*.52+arch*.34+softAura)*doppler*edgeFade*(1.+uPulse*.48);
-    col*=intensity*mix(.72,.96,uHdr);
-
-    gl_FragColor=vec4(col,clamp(intensity,0.,1.));
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-   }`
- });
- const lensQuad = new THREE.Mesh(new THREE.PlaneGeometry(R * 7.5, R * 7.5), lensMat);
- lensQuad.name = 'Gravitational lens halo';
- lensQuad.renderOrder = 2;
- root.add(lensQuad);
-
- // 4. Relativistic polar jets — whisper-quiet at wide separation, brightening sharply during stellar accretion.
- const jetUniforms = {
-  uTime: { value: 0 },
-  uHdr: hdrBoost,
-  uColor: { value: new THREE.Vector3(...tone.hot) },
-  uPulse: { value: 0 }
- };
- const jetMat = new THREE.ShaderMaterial({
-  uniforms: jetUniforms,
-  transparent: true,
-  depthWrite: false,
-  side: THREE.DoubleSide,
-  blending: THREE.AdditiveBlending,
-  vertexShader: `
-   varying vec2 vUv;
-   varying vec3 vNormal;
-   varying vec3 vWorld;
-   void main(){
-    vUv=uv;
-    vNormal=normalize(mat3(modelMatrix)*normal);
-    vWorld=(modelMatrix*vec4(position,1.)).xyz;
-    gl_Position=projectionMatrix*viewMatrix*vec4(vWorld,1.);
-   }`,
-  fragmentShader: `
-   precision highp float;
-   varying vec2 vUv;
-   varying vec3 vNormal;
-   varying vec3 vWorld;
-   uniform float uTime,uHdr,uPulse;
-   uniform vec3 uColor;
-   ${NOISE_GLSL}
-   void main(){
-    float along=vUv.y;
-    float mu=abs(dot(normalize(vNormal),normalize(cameraPosition-vWorld)));
-    float core=pow(mu,3.2);
-    float flow=noise3(vec3(vUv.x*8.,along*11.-uTime*(.7+uPulse*1.8),uTime*.12));
-    float env=smoothstep(.04,.20,along)*pow(1.-along,3.0-uPulse*.8);
-    float alpha=env*core*(.08+.12*flow)*(1.+uPulse*2.1);
-    vec3 col=mix(vec3(.38,.70,1.),uColor,.4)*mix(.75,1.15,uHdr);
-    gl_FragColor=vec4(col,clamp(alpha*.24,0.,1.));
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-   }`
- });
- const jetGeo = new THREE.CylinderGeometry(R * 0.34, R * 0.06, R * 7.2, 24, 1, true);
- jetGeo.translate(0, R * 4.6, 0);
- const northJet = new THREE.Mesh(jetGeo, jetMat);
- const southJet = new THREE.Mesh(jetGeo, jetMat);
- southJet.rotation.x = Math.PI;
- tiltGroup.add(northJet, southJet);
-
- // 5. Ambient interstellar dust trickle drawn from outer-system space into Guixu's gravity well.
+ // Ambient interstellar dust trickle drawn from outer-system space into Guixu's gravity well.
  // Replaces the unrealistic planetary ring-orbit: Guixu is an external dark companion, not a 7th planet.
  const trickleCount = 210;
  const tRand = makeRand(4217);
@@ -548,7 +281,7 @@ export function createBlackHole({ THREE, scene, LOOK, hdrBoost }) {
  ambientStream.frustumCulled = false;
  scene.add(ambientStream);
 
- // 6. Subtle local gravity-well reference arc around Guixu (no concentric circle around Alkaid!).
+ // Subtle local gravity-well reference arc around Guixu (no concentric circle around Alkaid!).
  const orbitPts = [];
  for (let i = 0; i < 64; i++) {
   if (i % 2 === 1) continue;
@@ -589,13 +322,8 @@ export function createBlackHole({ THREE, scene, LOOK, hdrBoost }) {
  }
 
  const homePos = new THREE.Vector3(...SINGULARITY.anchor);
- const worldAxis = new THREE.Vector3();
- const toCam = new THREE.Vector3();
- const camUp = new THREE.Vector3();
- const camRight = new THREE.Vector3();
- const projectedAxis = new THREE.Vector3();
- const projVec = new THREE.Vector3();
  const streamSource = new THREE.Vector3();
+ let disposed = false;
 
  function basePosition(time = 0, out = new THREE.Vector3()) {
   // Very slow wide-binary drift arc in outer deep space (never circling like a planet).
@@ -620,6 +348,7 @@ export function createBlackHole({ THREE, scene, LOOK, hdrBoost }) {
   massScale = 1,
   suppressAmbientStream = false
  }) {
+  if (disposed) return;
   if (positionOverride) {
    root.position.copy(positionOverride);
   } else {
@@ -627,15 +356,7 @@ export function createBlackHole({ THREE, scene, LOOK, hdrBoost }) {
   }
   root.scale.setScalar(massScale);
 
-  horizonUniforms.uTime.value = time;
-  diskUniforms.uTime.value = time;
-  lensUniforms.uTime.value = time;
-  jetUniforms.uTime.value = time;
-
-  horizonUniforms.uPulse.value = gravityBoost;
-  diskUniforms.uPulse.value = gravityBoost;
-  lensUniforms.uPulse.value = gravityBoost;
-  jetUniforms.uPulse.value = gravityBoost;
+  optics.update({ time, camera, flare: gravityBoost });
 
   // Update the subtle ambient dust stream from the outer belt edge into Guixu.
   streamSource.copy(root.position).setY(0.5);
@@ -647,45 +368,19 @@ export function createBlackHole({ THREE, scene, LOOK, hdrBoost }) {
   trickleUniforms.uFade.value = suppressAmbientStream ? 0 : systemFade * (1 - Math.min(1, gravityBoost * 1.4));
   ambientStream.visible = trickleUniforms.uFade.value > 0.01;
 
-  worldAxis.set(0, 1, 0).applyQuaternion(tiltGroup.quaternion).normalize();
-  diskUniforms.uAxis.value.copy(worldAxis);
-
-  if (camera) {
-   lensQuad.quaternion.copy(camera.quaternion);
-   toCam.copy(camera.position).sub(root.position).normalize();
-   const elev = worldAxis.dot(toCam);
-   lensUniforms.uTiltSign.value = THREE.MathUtils.clamp(elev * 2.2, -1, 1);
-
-   camUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
-   camRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
-   projectedAxis.copy(worldAxis).addScaledVector(toCam, -elev);
-   if (projectedAxis.lengthSq() > 1e-5) {
-    projectedAxis.normalize();
-    const roll = Math.atan2(projectedAxis.dot(camRight), projectedAxis.dot(camUp));
-    lensQuad.rotateZ(-roll);
-   }
-  }
-
   orbit.visible = orbitsVisible && systemFade > 0.01;
   orbit.material.opacity = Math.min(0.32, LOOK.orbitOpacity * (selected ? 2.4 : 0.95)) * systemFade;
  }
 
  function screenLens(camera) {
-  if (!camera) return { x: 0.5, y: 0.5, radius: 0, strength: 0 };
-  projVec.copy(root.position).project(camera);
-  if (projVec.z < -1 || projVec.z > 1) return { x: 0.5, y: 0.5, radius: 0, strength: 0 };
-  const u = projVec.x * 0.5 + 0.5;
-  const v = projVec.y * 0.5 + 0.5;
-  if (u < -0.25 || u > 1.25 || v < -0.25 || v > 1.25) return { x: 0.5, y: 0.5, radius: 0, strength: 0 };
-  const dist = camera.position.distanceTo(root.position);
-  const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
-  const effR = R * (root.scale.x || 1);
-  const screenR = THREE.MathUtils.clamp(effR / Math.max(dist * halfH * 2, 1), 0.008, 0.28);
-  const closeness = THREE.MathUtils.smoothstep(screenR, 0.012, 0.11);
-  return { x: u, y: v, radius: screenR, strength: 0.14 + closeness * 0.72 };
+  if (!root.visible) return { x: 0.5, y: 0.5, radius: 0, strength: 0 };
+  return optics.screenLens(camera);
  }
 
  function dispose() {
+  if (disposed) return;
+  disposed = true;
+  optics.dispose();
   scene.remove(root, ambientStream);
   root.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
   ambientStream.geometry?.dispose();
@@ -701,6 +396,8 @@ export function createBlackHole({ THREE, scene, LOOK, hdrBoost }) {
   orbit,
   ticks,
   ambientStream,
+  optics,
+  setQuality: optics.setQuality,
   basePosition,
   update,
   screenLens,

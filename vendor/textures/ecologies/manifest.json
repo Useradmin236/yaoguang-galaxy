@@ -1,0 +1,55 @@
+{
+  "license": "MIT (project original)",
+  "generator": "tools/bake-ecologies.cjs",
+  "resolution": [
+    2048,
+    1024
+  ],
+  "channels": {
+    "albedo": "sRGB RGB",
+    "relief": "linear R height / G ocean / B emission",
+    "material": "linear R roughness / G metalness / B ice"
+  },
+  "worlds": [
+    {
+      "id": "archipelago",
+      "seed": 1301,
+      "waterFraction": 0.6085
+    },
+    {
+      "id": "desert-canyon",
+      "seed": 1474,
+      "waterFraction": 0
+    },
+    {
+      "id": "lava",
+      "seed": 1647,
+      "waterFraction": 0
+    },
+    {
+      "id": "ice-fractures",
+      "seed": 1820,
+      "waterFraction": 0
+    },
+    {
+      "id": "carbon-craters",
+      "seed": 1993,
+      "waterFraction": 0
+    },
+    {
+      "id": "metal-core",
+      "seed": 2166,
+      "waterFraction": 0
+    },
+    {
+      "id": "crystal-core",
+      "seed": 2339,
+      "waterFraction": 0
+    },
+    {
+      "id": "hot-jupiter",
+      "seed": 2512,
+      "waterFraction": 0
+    }
+  ]
+}

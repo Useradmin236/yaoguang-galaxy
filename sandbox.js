@@ -8,6 +8,8 @@
 // Star x Star supernovae & remnants, Star x BH stellar TDE + GRB, BH x BH gravitational-wave
 // ringdown mergers, NS x NS kilonovae, Roche planetary TDE, molten mergers & shatters.
 
+import { resetStellarLighting } from './materials.js';
+import { createSandboxBlackHoleVisual } from './blackhole-optics.js';
 import { SPAWN_CATALOG, createSandboxBodyFactory } from './sandbox-bodies.js';
 import {
  SANDBOX_SCENARIOS,
@@ -44,7 +46,7 @@ export function createCosmicSandbox({
 }) {
  const tone = lookTone(LOOK);
  const rand = makeRand(4099);
- const bodyFactory = createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK });
+ const bodyFactory = createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK, blackHoleFactory: options => createSandboxBlackHoleVisual({ ...options, renderer }) });
 
  const root = new THREE.Group();
  root.name = 'Cosmic Sandbox';
@@ -6513,6 +6515,7 @@ export function createCosmicSandbox({
  }
 
  function restoreObservatoryVisuals() {
+  resetStellarLighting(lightPosition);
   for (const pv of planetVisuals) {
    const b = pv.body;
    b.root.visible = true;
@@ -6668,6 +6671,7 @@ export function createCosmicSandbox({
    sim.bh.radius = baseBhRadius * bhVisualScale(sim.bh.mass);
   }
 
+  bodyFactory.updateLighting(sim.entities, { referencePosition: controls.target });
   applyVisualPoses(dtReal);
   updateCameraMotion(dtReal);
 

@@ -1,7 +1,7 @@
-// Procedural 3D visual factories & spawn catalog for dynamically created
-// bodies in Yaoguang Observatory's Cosmic Sandbox 2.0.
-// Zero external textures required — every world, star, pulsar, black hole, and
-// spacecraft probe uses lightweight GPU shaders harmonized with the observatory's looks.
+// Texture-backed visual factories and spawn catalog. All assets are local.
+import {surfaceMaterial,cloudMaterial,atmosphereMaterial,ringMaterial,probeMaterial,getStellarLighting} from './materials.js';
+import {ECOLOGY_SPAWN_CATALOG,getWorldEcology,selectWorldEcology} from './world-ecologies.js';
+import {STELLAR_LIGHTING_GLSL} from './stellar-lighting.js';
 
 const NOISE_GLSL = `
 float hash3(vec3 p){p=fract(p*.3183099+vec3(.1,.2,.3));p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
@@ -150,32 +150,18 @@ export const SPAWN_CATALOG = Object.freeze([
   color: '#6df2d6',
   hint: '极轻深空探测器 · 实时显示 Δv 加速倍率，专玩引力弹弓'
  }
-]);
+, ...ECOLOGY_SPAWN_CATALOG]);
 
-const ROCKY_PALETTES = [
- { landA: [0.36, 0.28, 0.24], landB: [0.76, 0.56, 0.40], ocean: [0.10, 0.24, 0.44], atmo: [0.48, 0.76, 1.0], hex: '#c8946e' },
- { landA: [0.22, 0.34, 0.28], landB: [0.58, 0.72, 0.54], ocean: [0.08, 0.22, 0.48], atmo: [0.42, 0.82, 0.96], hex: '#79b8c8' },
- { landA: [0.42, 0.20, 0.14], landB: [0.84, 0.44, 0.26], ocean: [0.22, 0.11, 0.09], atmo: [0.96, 0.56, 0.34], hex: '#df8158' },
- { landA: [0.46, 0.54, 0.62], landB: [0.84, 0.90, 0.96], ocean: [0.18, 0.32, 0.46], atmo: [0.68, 0.88, 1.0], hex: '#a4cce2' }
-];
-
-const GAS_PALETTES = [
- { bandA: [0.84, 0.70, 0.52], bandB: [0.56, 0.38, 0.26], bandC: [0.95, 0.88, 0.74], atmo: [0.94, 0.80, 0.58], hex: '#ddb888' },
- { bandA: [0.44, 0.64, 0.86], bandB: [0.22, 0.36, 0.62], bandC: [0.76, 0.90, 1.0], atmo: [0.56, 0.80, 1.0], hex: '#84b8e6' },
- { bandA: [0.72, 0.58, 0.76], bandB: [0.38, 0.28, 0.52], bandC: [0.92, 0.82, 0.96], atmo: [0.80, 0.68, 0.96], hex: '#b89ad4' }
-];
-
-export function createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK }) {
- const sharedSphere = new THREE.SphereGeometry(1, 44, 30);
+export function createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK, lighting = getStellarLighting(lightPosition), blackHoleFactory = null }) {
+ const materialOptions = { lighting, hdrBoost, cloudDrift: .008 / (Math.PI * 2) };
+ const sharedSphere = new THREE.SphereGeometry(1, 72, 48);
  const lowSphere = new THREE.SphereGeometry(1, 24, 18);
  const diskRingGeo = new THREE.RingGeometry(1.55, 5.2, 96, 1);
  diskRingGeo.rotateX(-Math.PI / 2);
- const planetRingGeo = new THREE.RingGeometry(1.32, 2.38, 96, 1);
- planetRingGeo.rotateX(-Math.PI / 2);
  const impactRingGeo = new THREE.RingGeometry(1.30, 2.85, 112, 1);
  impactRingGeo.rotateX(-Math.PI / 2);
  const beamConeGeo = new THREE.ConeGeometry(1.0, 1.0, 28, 1, true);
- const probeOctaGeo = new THREE.OctahedronGeometry(1, 0);
+
 
  // Soft radial sprite texture for halos / comas / pulsar cores
  const haloCanvas = document.createElement('canvas');
@@ -257,250 +243,68 @@ export function createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK 
   return { mesh, uniforms };
  }
 
- function createRockyVisual(seed, radius) {
-  const pal = ROCKY_PALETTES[Math.abs(Math.floor(seed)) % ROCKY_PALETTES.length];
-  const root = new THREE.Group();
-  const uniforms = {
-   uSeed: { value: seed },
-   uLight: { value: lightPosition },
-   uLandA: { value: new THREE.Vector3(...pal.landA) },
-   uLandB: { value: new THREE.Vector3(...pal.landB) },
-   uOcean: { value: new THREE.Vector3(...pal.ocean) },
-   uAtmo: { value: new THREE.Vector3(...pal.atmo) },
-   uHdr: hdrBoost
-  };
-  const mat = new THREE.ShaderMaterial({
-   uniforms,
-   vertexShader: `
-    varying vec3 vLocal,vNormal,vWorld;
-    void main(){
-     vLocal=position;
-     vNormal=normalize(mat3(modelMatrix)*normal);
-     vWorld=(modelMatrix*vec4(position,1.)).xyz;
-     gl_Position=projectionMatrix*viewMatrix*vec4(vWorld,1.);
-    }`,
-   fragmentShader: `
-    precision highp float;
-    varying vec3 vLocal,vNormal,vWorld;
-    uniform float uSeed,uHdr;
-    uniform vec3 uLight,uLandA,uLandB,uOcean,uAtmo;
-    ${NOISE_GLSL}
-    void main(){
-     vec3 p=normalize(vLocal);
-     float h=fbm3(p*3.1+vec3(uSeed*1.3,uSeed*.7,uSeed*.4));
-     float detail=noise3(p*14.+uSeed);
-     float sea=smoothstep(.45,.51,h);
-     vec3 terrain=mix(uLandA,uLandB,smoothstep(.48,.82,h+detail*.14));
-     vec3 base=mix(uOcean,terrain,sea);
-     vec3 N=normalize(vNormal);
-     vec3 L=normalize(uLight-vWorld);
-     vec3 V=normalize(cameraPosition-vWorld);
-     float ndl=dot(N,L);
-     float day=smoothstep(-.12,.85,ndl);
-     float rim=pow(1.-max(dot(N,V),0.),3.2);
-     float spec=pow(max(dot(N,normalize(L+V)),0.),42.)*(1.-sea)*max(ndl,0.)*.45;
-     vec3 col=base*(.09+.95*day)+uAtmo*rim*(.22+.65*max(ndl+.2,0.))+vec3(.9,.95,1.)*spec;
-     col*=mix(.95,1.12,uHdr);
-     gl_FragColor=vec4(col,1.);
-     #include <tonemapping_fragment>
-     #include <colorspace_fragment>
-    }`
-  });
-  const surface = new THREE.Mesh(sharedSphere, mat);
-  surface.scale.setScalar(radius);
-  root.add(surface);
-  const crust = makeCrustShell(false);
-  crust.mesh.scale.setScalar(radius * 1.03);
-  root.add(crust.mesh);
-
-  return {
-   root,
-   surface,
-   crust,
-   colorHex: pal.hex,
-   update(age, entity) {
-    const ox = entity.oblateXZ || 1;
-    const oy = entity.oblateY || 1;
-    surface.rotation.y = entity.spinAngle ?? age * 0.22;
-    surface.scale.set(entity.radius * ox, entity.radius * oy, entity.radius * ox);
-   },
-   dispose() {
-    mat.dispose();
-    crust.mesh.material.dispose();
-   }
-  };
- }
-
- function createGasVisual(seed, radius) {
-  const pal = GAS_PALETTES[Math.abs(Math.floor(seed)) % GAS_PALETTES.length];
-  const root = new THREE.Group();
-  const tilt = new THREE.Group();
-  tilt.rotation.z = 0.24 + (seed % 3) * 0.08;
+ function createEcologyVisual(seed, radius, ecology, options = {}) {
+  const root = new THREE.Group(), tilt = new THREE.Group();
+  tilt.rotation.z = options.tilt ?? (ecology.family === 'gas' ? .24 + Math.abs(seed % 3) * .08 : 0);
   root.add(tilt);
-
-  const uniforms = {
-   uSeed: { value: seed },
-   uTime: { value: 0 },
-   uLight: { value: lightPosition },
-   uBandA: { value: new THREE.Vector3(...pal.bandA) },
-   uBandB: { value: new THREE.Vector3(...pal.bandB) },
-   uBandC: { value: new THREE.Vector3(...pal.bandC) },
-   uAtmo: { value: new THREE.Vector3(...pal.atmo) },
-   uHdr: hdrBoost
-  };
-  const mat = new THREE.ShaderMaterial({
-   uniforms,
-   vertexShader: `
-    varying vec3 vLocal,vNormal,vWorld;
-    void main(){
-     vLocal=position;
-     vNormal=normalize(mat3(modelMatrix)*normal);
-     vWorld=(modelMatrix*vec4(position,1.)).xyz;
-     gl_Position=projectionMatrix*viewMatrix*vec4(vWorld,1.);
-    }`,
-   fragmentShader: `
-    precision highp float;
-    varying vec3 vLocal,vNormal,vWorld;
-    uniform float uSeed,uTime,uHdr;
-    uniform vec3 uLight,uBandA,uBandB,uBandC,uAtmo;
-    ${NOISE_GLSL}
-    void main(){
-     vec3 p=normalize(vLocal);
-     float swirl=fbm3(vec3(p.x*3.6+uTime*.04,p.y*9.5,p.z*3.6)+uSeed);
-     float lat=p.y*12.+swirl*2.4;
-     float b1=sin(lat)*.5+.5;
-     float b2=cos(lat*1.7+swirl*3.)*.5+.5;
-     vec3 base=mix(uBandB,uBandA,b1);
-     base=mix(base,uBandC,smoothstep(.58,.92,b2)*.65);
-     vec3 N=normalize(vNormal);
-     vec3 L=normalize(uLight-vWorld);
-     vec3 V=normalize(cameraPosition-vWorld);
-     float ndl=dot(N,L);
-     float day=smoothstep(-.15,.85,ndl);
-     float rim=pow(1.-max(dot(N,V),0.),2.8);
-     vec3 col=base*(.10+.96*day)+uAtmo*rim*(.25+.65*max(ndl+.25,0.));
-     col*=mix(.95,1.14,uHdr);
-     gl_FragColor=vec4(col,1.);
-     #include <tonemapping_fragment>
-     #include <colorspace_fragment>
-    }`
-  });
+  const def = { ecologyId: ecology.id, seed, cloud: options.cloud ?? ecology.cloud, ring: options.ring ?? ecology.ring ?? 0, civilization: options.civilization ?? 0 };
+  const mat = surfaceMaterial(def, lightPosition, materialOptions);
   const surface = new THREE.Mesh(sharedSphere, mat);
-  surface.scale.setScalar(radius);
-  tilt.add(surface);
-
-  const ringMat = new THREE.ShaderMaterial({
-   uniforms: {
-    uColor: { value: new THREE.Vector3(...pal.bandC) },
-    uLight: { value: lightPosition },
-    uCenter: { value: new THREE.Vector3() },
-    uRadius: { value: radius },
-    uHdr: hdrBoost
-   },
-   transparent: true,
-   depthWrite: false,
-   side: THREE.DoubleSide,
-   vertexShader: `
-    varying vec3 vWorld;
-    varying float vRad;
-    void main(){
-     vRad=length(position.xz);
-     vWorld=(modelMatrix*vec4(position,1.)).xyz;
-     gl_Position=projectionMatrix*viewMatrix*vec4(vWorld,1.);
-    }`,
-   fragmentShader: `
-    precision highp float;
-    varying vec3 vWorld;
-    varying float vRad;
-    uniform vec3 uColor,uLight,uCenter;
-    uniform float uRadius,uHdr;
-    void main(){
-     float u=clamp((vRad-1.32)/(2.38-1.32),0.,1.);
-     float bands=.52+.32*sin(u*34.)+.16*cos(u*72.);
-     float gap=1.-smoothstep(.02,.05,abs(u-.56))*.72;
-     float edge=smoothstep(0.,.08,u)*(1.-smoothstep(.88,1.,u));
-     vec3 toL=normalize(uLight-vWorld);
-     vec3 rel=vWorld-uCenter;
-     float proj=dot(rel,toL);
-     float perp=length(rel-toL*proj);
-     float shadow=(proj<0.&&perp<uRadius*.98)?.24:1.;
-     vec3 col=uColor*bands*shadow*mix(.9,1.16,uHdr);
-     gl_FragColor=vec4(col,clamp(edge*gap*.58,0.,1.));
-     #include <tonemapping_fragment>
-     #include <colorspace_fragment>
-    }`
-  });
-  const ring = new THREE.Mesh(planetRingGeo, ringMat);
-  ring.scale.setScalar(radius);
-  tilt.add(ring);
-
-  const crust = makeCrustShell(true);
-  crust.mesh.scale.setScalar(radius * 1.03);
-  tilt.add(crust.mesh);
-
+  surface.scale.setScalar(radius);tilt.add(surface);
+  const crust = makeCrustShell(ecology.family !== 'rocky');
+  crust.mesh.scale.setScalar(radius * 1.03);tilt.add(crust.mesh);
+  let clouds = null, atmosphere = null, ring = null;
+  if (ecology.clouds) {
+   clouds = new THREE.Mesh(sharedSphere, cloudMaterial(def, lightPosition, materialOptions));
+   clouds.scale.setScalar(radius * 1.014);clouds.renderOrder = 2;tilt.add(clouds);
+  }
+  if (ecology.atmosphere) {
+   atmosphere = new THREE.Mesh(sharedSphere, atmosphereMaterial(ecology.atmosphere, lightPosition, 1.05, materialOptions));
+   atmosphere.scale.setScalar(radius * 1.05);atmosphere.renderOrder = 4;tilt.add(atmosphere);
+  }
+  if (def.ring) {
+   // ringMaterial expects the unrotated RingGeometry local xy plane.
+   const geo = new THREE.RingGeometry(1.28, 2.43, 144);
+   ring = new THREE.Mesh(geo, ringMaterial(1, def.ring, lightPosition, materialOptions));
+   ring.rotation.x = -Math.PI / 2;ring.scale.setScalar(radius);tilt.add(ring);
+  }
   return {
-   root,
-   surface,
-   ring,
-   crust,
-   colorHex: pal.hex,
+   root, surface, clouds, atmosphere, ring, crust, ecology, uniforms: mat.uniforms,
+   colorHex: ecology.color,
    update(age, entity) {
-    const ox = entity.oblateXZ || 1;
-    const oy = entity.oblateY || 1;
-    uniforms.uTime.value = age;
-    surface.rotation.y = entity.spinAngle ?? age * 0.28;
-    surface.scale.set(entity.radius * ox, entity.radius * oy, entity.radius * ox);
-    ring.scale.setScalar(entity.radius * Math.max(1, ox * 0.94));
-    ringMat.uniforms.uCenter.value.copy(entity.pos);
-    ringMat.uniforms.uRadius.value = entity.radius * ox;
+    const ox = entity.oblateXZ || 1, oy = entity.oblateY || 1;
+    const r = entity.radius, spin = entity.spinAngle ?? age * .22;
+    mat.uniforms.uTime.value = age;
+    surface.rotation.y = spin;surface.scale.set(r * ox, r * oy, r * ox);
+    if (clouds) { clouds.rotation.y = spin + age * materialOptions.cloudDrift * Math.PI * 2;clouds.scale.set(r * ox * 1.014, r * oy * 1.014, r * ox * 1.014); }
+    if (atmosphere) atmosphere.scale.set(r * ox * 1.05, r * oy * 1.05, r * ox * 1.05);
+    crust.mesh.rotation.y = spin;
+    if (ring) {
+     ring.scale.setScalar(r * ox);
+     // uRadius serves both local texture mapping and world shadow radius. The
+     // texture radius is constant, so pass world radius via a separate uniform.
+     ring.material.uniforms.uWorldRadius.value = r * ox;
+     root.updateWorldMatrix(true, false);root.getWorldPosition(ring.material.uniforms.uCenter.value);
+    }
    },
    dispose() {
-    mat.dispose();
-    ringMat.dispose();
-    crust.mesh.material.dispose();
+    mat.dispose();crust.mesh.material.dispose();
+    if (clouds) clouds.material.dispose();if (atmosphere) atmosphere.material.dispose();
+    if (ring) { ring.material.dispose();ring.geometry.dispose(); }
    }
   };
  }
 
  function createCometVisual(seed, radius) {
-  const root = new THREE.Group();
-  const coreMat = new THREE.MeshBasicMaterial({ color: 0xb8ecff });
-  const surface = new THREE.Mesh(lowSphere, coreMat);
-  surface.scale.setScalar(radius);
-  root.add(surface);
-
-  const comaMat = new THREE.SpriteMaterial({
-   map: glowMap,
-   color: 0x7ad6ff,
-   transparent: true,
-   opacity: 0.78,
-   depthWrite: false,
-   blending: THREE.AdditiveBlending
-  });
-  const coma = new THREE.Sprite(comaMat);
-  coma.scale.setScalar(radius * 5.2);
-  root.add(coma);
-
-  const crust = makeCrustShell(true);
-  crust.mesh.scale.setScalar(radius * 1.05);
-  root.add(crust.mesh);
-
-  return {
-   root,
-   surface,
-   crust,
-   colorHex: '#88d6ff',
-   update(age, entity) {
-    surface.scale.setScalar(entity.radius);
-    const pulse = 4.6 + Math.sin(age * 4 + seed) * 0.6;
-    coma.scale.setScalar(entity.radius * pulse);
-   },
-   dispose() {
-    coreMat.dispose();
-    comaMat.dispose();
-    crust.mesh.material.dispose();
-   }
-  };
+  const visual = createEcologyVisual(seed, radius, getWorldEcology('ice-fractures'));
+  const comaMat = new THREE.SpriteMaterial({ map: glowMap, color: 0x7ad6ff, transparent: true,
+   opacity: .58, depthWrite: false, blending: THREE.AdditiveBlending });
+  const coma = new THREE.Sprite(comaMat);coma.scale.setScalar(radius * 4.7);visual.root.add(coma);
+  const update = visual.update, dispose = visual.dispose;
+  visual.coma = coma;visual.colorHex = '#88d6ff';
+  visual.update = (age, entity) => { update(age, entity);coma.scale.setScalar(entity.radius * (4.4 + Math.sin(age * 4 + seed) * .4)); };
+  visual.dispose = () => { dispose();comaMat.dispose(); };
+  return visual;
  }
 
  function createStarVisual(variant, seed, radius) {
@@ -846,205 +650,57 @@ export function createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK 
  }
 
  function createProbeVisual(seed, radius) {
-  const root = new THREE.Group();
-  const hullMat = new THREE.MeshBasicMaterial({ color: 0x7efae0 });
-  const surface = new THREE.Mesh(probeOctaGeo, hullMat);
-  surface.scale.set(radius * 0.72, radius * 0.72, radius * 1.45);
-  root.add(surface);
-
-  const wingGeo = new THREE.BoxGeometry(radius * 3.2, radius * 0.12, radius * 0.65);
-  const wingMat = new THREE.MeshBasicMaterial({ color: 0xe6f8ff });
-  const wings = new THREE.Mesh(wingGeo, wingMat);
-  root.add(wings);
-
-  const haloMat = new THREE.SpriteMaterial({
-   map: glowMap,
-   color: 0x5ef2d4,
-   transparent: true,
-   opacity: 0.9,
-   depthWrite: false,
-   blending: THREE.AdditiveBlending
-  });
-  const halo = new THREE.Sprite(haloMat);
-  halo.scale.setScalar(radius * 6.5);
-  root.add(halo);
-
-  return {
-   root,
-   surface,
-   colorHex: '#6df2d6',
-   update(age, entity) {
-    if (entity.vel && entity.vel.lengthSq() > 0.01) {
-     const v = entity.vel;
-     root.rotation.y = Math.atan2(v.x, v.z);
-    }
-    const boost = entity.slingshotFlash || 0;
-    haloMat.color.setHex(boost > 0.15 ? 0xffd27a : 0x5ef2d4);
-    halo.scale.setScalar(radius * (6.2 + boost * 5.0 + Math.sin(age * 6 + seed) * 0.5));
-   },
-   dispose() {
-    hullMat.dispose();
-    wingGeo.dispose();
-    wingMat.dispose();
-    haloMat.dispose();
-   }
-  };
- }
-
- function createIceMoonVisual(seed, radius) {
-  const root = new THREE.Group();
-  const uniforms = {
-   uSeed: { value: seed },
-   uLight: { value: lightPosition },
-   uHdr: hdrBoost
-  };
-  const mat = new THREE.ShaderMaterial({
-   uniforms,
-   vertexShader: `
-    varying vec3 vLocal,vNormal,vWorld;
-    void main(){
-     vLocal=position;
-     vNormal=normalize(mat3(modelMatrix)*normal);
-     vWorld=(modelMatrix*vec4(position,1.)).xyz;
-     gl_Position=projectionMatrix*viewMatrix*vec4(vWorld,1.);
-    }`,
-   fragmentShader: `
-    precision highp float;
-    varying vec3 vLocal,vNormal,vWorld;
-    uniform float uSeed,uHdr;
-    uniform vec3 uLight;
-    ${NOISE_GLSL}
-    void main(){
-     vec3 p=normalize(vLocal);
-     float n=fbm3(p*4.4+vec3(uSeed*1.1,uSeed*.5,uSeed*.8));
-     float ridge=1.-abs(noise3(p*11.+vec3(n*1.6,uSeed,0.))*2.-1.);
-     float cracks=pow(ridge,4.2);
-     vec3 ice=mix(vec3(.56,.72,.86),vec3(.92,.96,1.),smoothstep(.25,.78,n));
-     ice=mix(ice,vec3(.34,.58,.82),cracks*.62);
-     vec3 N=normalize(vNormal);
-     vec3 L=normalize(uLight-vWorld);
-     vec3 V=normalize(cameraPosition-vWorld);
-     float ndl=dot(N,L);
-     float day=smoothstep(-.15,.85,ndl);
-     float rim=pow(1.-max(dot(N,V),0.),2.8);
-     float spec=pow(max(dot(N,normalize(L+V)),0.),36.)*max(ndl,0.)*.42;
-     vec3 col=ice*(.14+.94*day)+vec3(.55,.84,1.)*rim*.36+vec3(.92,.97,1.)*spec;
-     col*=mix(.95,1.14,uHdr);
-     gl_FragColor=vec4(col,1.);
+  const root = new THREE.Group();root.scale.setScalar(radius);
+  const geometries = [], materials = [];
+  const geometry = geo => { geometries.push(geo);return geo; };
+  const finish = name => { const m = probeMaterial(name, lightPosition, materialOptions);materials.push(m);return m; };
+  const metal = finish('metal'), foil = finish('foil'), solar = finish('solar');
+  const hullGeo = geometry(new THREE.CylinderGeometry(.5, .6, 1.35, 20));
+  const surface = new THREE.Mesh(hullGeo, metal);surface.rotation.x = Math.PI / 2;root.add(surface);
+  const insulation = new THREE.Mesh(geometry(new THREE.CylinderGeometry(.61, .61, .55, 20)), foil);
+  insulation.rotation.x = Math.PI / 2;insulation.position.z = -.14;root.add(insulation);
+  const wingGeo = geometry(new THREE.BoxGeometry(1.55, .055, 1.1));
+  const frameGeo = geometry(new THREE.BoxGeometry(1.68, .09, 1.2));
+  for (const sign of [-1, 1]) {
+   const frame = new THREE.Mesh(frameGeo, metal);frame.position.x = sign * 1.66;root.add(frame);
+   const wing = new THREE.Mesh(wingGeo, solar);wing.position.set(sign * 1.66, .051, 0);root.add(wing);
+   const spar = new THREE.Mesh(geometry(new THREE.CylinderGeometry(.035, .035, .95, 8)), metal);
+   spar.rotation.z = Math.PI / 2;spar.position.x = sign * .78;root.add(spar);
+  }
+  const dishPoints = Array.from({length:12}, (_, i) => {const r = i / 11 * .74;return new THREE.Vector2(r, r * r * .5);});
+  const dishMat = finish('metal');dishMat.side = THREE.DoubleSide;
+  const dish = new THREE.Mesh(geometry(new THREE.LatheGeometry(dishPoints, 36)), dishMat);
+  dish.rotation.x = Math.PI / 2;dish.position.z = .77;root.add(dish);
+  const antenna = new THREE.Mesh(geometry(new THREE.CylinderGeometry(.026, .026, .62, 8)), metal);
+  antenna.rotation.x = Math.PI / 2;antenna.position.z = 1.03;root.add(antenna);
+  const engine = new THREE.Mesh(geometry(new THREE.CylinderGeometry(.14, .22, .28, 16)), metal);
+  engine.rotation.x = Math.PI / 2;engine.position.z = -.81;root.add(engine);
+  const flameMat = new THREE.ShaderMaterial({
+   uniforms: {uTime: {value: 0}, uBoost: {value: 0}, uHdr: hdrBoost}, transparent: true, depthWrite: false,
+   side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+   vertexShader: `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+   fragmentShader: `varying vec2 vUv;uniform float uTime,uBoost,uHdr;
+    void main(){float t=vUv.y;float shimmer=.88+.12*sin(t*47.-uTime*18.);
+     float alpha=pow(t,1.5)*shimmer*(.2+uBoost*.25)*(1.-smoothstep(.95,1.,t));
+     vec3 col=mix(vec3(.08,.24,1.),vec3(.45,.83,1.6),t)*mix(.7,1.15,uHdr);
+     gl_FragColor=vec4(col,alpha);
      #include <tonemapping_fragment>
      #include <colorspace_fragment>
     }`
-  });
-  const surface = new THREE.Mesh(lowSphere, mat);
-  surface.scale.setScalar(radius);
-  root.add(surface);
-  const crust = makeCrustShell(true);
-  crust.mesh.scale.setScalar(radius * 1.04);
-  root.add(crust.mesh);
-
+  });materials.push(flameMat);
+  const flame = new THREE.Mesh(geometry(new THREE.CylinderGeometry(.14, .018, 2.6, 20, 1, true)), flameMat);
+  flame.rotation.x = Math.PI / 2;flame.position.z = -2.18;root.add(flame);
+  const direction = new THREE.Vector3(), forward = new THREE.Vector3(0, 0, 1);
   return {
-   root,
-   surface,
-   crust,
-   colorHex: '#b8e2ff',
+   root, surface, flame, colorHex: '#82beef',
    update(age, entity) {
-    const ox = entity.oblateXZ || 1;
-    const oy = entity.oblateY || 1;
-    surface.rotation.y = entity.spinAngle ?? age * 0.25;
-    surface.scale.set(entity.radius * ox, entity.radius * oy, entity.radius * ox);
+    root.scale.setScalar(entity.radius);
+    if (entity.vel && entity.vel.lengthSq() > .00001) root.quaternion.setFromUnitVectors(forward, direction.copy(entity.vel).normalize());
+    const boost = Math.min(2, entity.slingshotFlash || 0);
+    flameMat.uniforms.uTime.value = age;flameMat.uniforms.uBoost.value = boost;
+    flame.scale.y = 1 + boost * .65;flame.position.z = -.88 - 1.3 * flame.scale.y;
    },
-   dispose() {
-    mat.dispose();
-    crust.mesh.material.dispose();
-   }
-  };
- }
-
- function createBrownDwarfVisual(seed, radius) {
-  const root = new THREE.Group();
-  const uniforms = {
-   uSeed: { value: seed },
-   uTime: { value: 0 },
-   uLight: { value: lightPosition },
-   uHdr: hdrBoost
-  };
-  const mat = new THREE.ShaderMaterial({
-   uniforms,
-   vertexShader: `
-    varying vec3 vLocal,vNormal,vWorld;
-    void main(){
-     vLocal=position;
-     vNormal=normalize(mat3(modelMatrix)*normal);
-     vWorld=(modelMatrix*vec4(position,1.)).xyz;
-     gl_Position=projectionMatrix*viewMatrix*vec4(vWorld,1.);
-    }`,
-   fragmentShader: `
-    precision highp float;
-    varying vec3 vLocal,vNormal,vWorld;
-    uniform float uSeed,uTime,uHdr;
-    uniform vec3 uLight;
-    ${NOISE_GLSL}
-    void main(){
-     vec3 p=normalize(vLocal);
-     float swirl=fbm3(vec3(p.x*3.4+uTime*.08,p.y*10.5,p.z*3.4)+uSeed);
-     float lat=p.y*13.+swirl*2.8;
-     float band=sin(lat)*.5+.5;
-     float glowBand=smoothstep(.60,.96,cos(lat*1.4+swirl*3.2)*.5+.5);
-     vec3 darkCol=vec3(.24,.09,.16);
-     vec3 midCol=vec3(.62,.22,.32);
-     vec3 hotCol=vec3(1.,.50,.36);
-     vec3 base=mix(darkCol,midCol,band);
-     base=mix(base,hotCol,glowBand*.72);
-     vec3 N=normalize(vNormal);
-     vec3 L=normalize(uLight-vWorld);
-     vec3 V=normalize(cameraPosition-vWorld);
-     float day=smoothstep(-.2,.85,dot(N,L));
-     float rim=pow(1.-max(dot(N,V),0.),2.6);
-     vec3 col=base*(.48+.62*day)+hotCol*glowBand*.35+vec3(.96,.42,.56)*rim*.52;
-     col*=mix(.96,1.22,uHdr);
-     gl_FragColor=vec4(col,1.);
-     #include <tonemapping_fragment>
-     #include <colorspace_fragment>
-    }`
-  });
-  const surface = new THREE.Mesh(sharedSphere, mat);
-  surface.scale.setScalar(radius);
-  root.add(surface);
-
-  const haloMat = new THREE.SpriteMaterial({
-   map: glowMap,
-   color: 0xd84c74,
-   transparent: true,
-   opacity: 0.42,
-   depthWrite: false,
-   blending: THREE.AdditiveBlending
-  });
-  const halo = new THREE.Sprite(haloMat);
-  halo.scale.setScalar(radius * 3.4);
-  root.add(halo);
-
-  const crust = makeCrustShell(true);
-  crust.mesh.scale.setScalar(radius * 1.03);
-  root.add(crust.mesh);
-
-  return {
-   root,
-   surface,
-   crust,
-   colorHex: '#d46a8c',
-   update(age, entity) {
-    const ox = entity.oblateXZ || 1;
-    const oy = entity.oblateY || 1;
-    uniforms.uTime.value = age;
-    surface.rotation.y = entity.spinAngle ?? age * 0.4;
-    surface.scale.set(entity.radius * ox, entity.radius * oy, entity.radius * ox);
-    halo.scale.setScalar(entity.radius * (3.3 + (entity.flare || 0) * 1.1));
-   },
-   dispose() {
-    mat.dispose();
-    haloMat.dispose();
-    crust.mesh.material.dispose();
-   }
+   dispose() { for (const m of materials) m.dispose();for (const g of geometries) g.dispose(); }
   };
  }
 
@@ -1130,6 +786,7 @@ export function createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK 
   seed = 1.7
  } = {}) {
   const uniforms = {
+   ...lighting.uniforms,
    uTime: { value: 0 },
    uSeed: { value: seed },
    uHeat: { value: heat },
@@ -1158,6 +815,7 @@ export function createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK 
     uniform float uTime,uSeed,uHeat,uDensity,uRadius,uHdr;
     uniform vec3 uColor,uLight,uCenter;
     ${NOISE_GLSL}
+    ${STELLAR_LIGHTING_GLSL}
     void main(){
      float r=length(vLocal.xz);
      float u=clamp((r-1.30)/(2.85-1.30),0.,1.);
@@ -1168,12 +826,15 @@ export function createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK 
      float bands=.45+.34*sin(u*42.+clumps*2.2)+.21*cos(u*88.-u*6.);
      float gap=1.-smoothstep(.018,.045,abs(u-.52))*.68;
      float edge=smoothstep(0.,.10,u)*(1.-smoothstep(.82,1.,u));
-     vec3 toL=normalize(uLight-vWorld);
-     vec3 rel=vWorld-uCenter;
-     float proj=dot(rel,toL);
-     float perp=length(rel-toL*proj);
-     float shadow=(proj<0.&&perp<uRadius*.98)?.22:1.;
-     vec3 coolCol=uColor*(.58+.52*clumps)*bands*shadow;
+     vec3 illumination=vec3(.035),rel=vWorld-uCenter;
+     vec3 N=normalize(cross(dFdx(vWorld),dFdy(vWorld)));
+     for(int i=0;i<3;i++){
+      if(i>=uStarCount)break;vec3 toL=normalize(stellarPosition(i)-vWorld);
+      float proj=dot(rel,toL),perp=length(rel-toL*proj);
+      float shadow=(proj<0.&&perp<uRadius*.98)?.22:1.;
+      illumination+=(.3+.7*abs(dot(N,toL)))*shadow*stellarRadiance(i,vWorld);
+     }
+     vec3 coolCol=uColor*(.58+.52*clumps)*bands*illumination;
      vec3 hotCol=mix(vec3(.96,.36,.08),vec3(1.,.86,.48),smoothstep(.15,.85,clumps*bands*(1.-u*.35)));
      vec3 col=mix(coolCol,hotCol,clamp(uHeat,0.,1.))*mix(.92,1.28,uHdr);
      float alpha=clamp(edge*gap*(.34+.62*clumps)*uDensity*(.72+uHeat*.32),0.,.92);
@@ -1210,22 +871,38 @@ export function createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK 
   };
  }
 
- function createVisual(typeId, seed, radius) {
+ // Fourth argument: {ecology: id, allowedEcologies: ids, excludeEcologies: ids,
+ // habitable: boolean, cloud, ring, tilt}. Existing three-argument calls work.
+ // Per frame: updateLighting(sim.entities) once, then visual.update(age, entity).
+ // Stage 4 owns visual.uniforms.uCivilization.value (0..1); update leaves it intact.
+ function createVisual(typeId, seed, radius, options = {}) {
+  const explicit = options.ecology || options.ecologyId || SPAWN_CATALOG.find(d => d.id === typeId)?.ecology;
+  if (explicit) {
+   const ecology = getWorldEcology(explicit);
+   if (!ecology) throw new RangeError(`Unknown ecology: ${explicit}`);
+   return createEcologyVisual(seed, radius, ecology, options);
+  }
   switch (typeId) {
-   case 'moon-ice': return createIceMoonVisual(seed, radius);
-   case 'brown-dwarf': return createBrownDwarfVisual(seed, radius);
    case 'white-dwarf': return createWhiteDwarfVisual(seed, radius);
-   case 'gas': return createGasVisual(seed, radius);
    case 'comet': return createCometVisual(seed, radius);
    case 'star-blue': return createStarVisual('blue', seed, radius);
    case 'star-red': return createStarVisual('red', seed, radius);
    case 'neutron': return createNeutronVisual(seed, radius);
-   case 'bh': return createBlackHoleVisual(seed, radius);
+   // Injection point for the separate black-hole worker; legacy block stays intact.
+   case 'bh': return blackHoleFactory ? blackHoleFactory({ THREE, seed, radius, hdrBoost, lighting, lightPosition, LOOK }) : createBlackHoleVisual(seed, radius);
    case 'probe': return createProbeVisual(seed, radius);
-   case 'rocky':
-   default: return createRockyVisual(seed, radius);
+   case 'brown-dwarf': return createEcologyVisual(seed, radius, getWorldEcology('hot-jupiter'), options);
+   default: {
+    const ecology = selectWorldEcology(seed, { family: typeId === 'gas' ? 'gas' : typeId === 'moon-ice' ? 'ice' : 'rocky',
+     allowed: options.allowedEcologies, exclude: options.excludeEcologies || [], habitable: options.habitable ?? null });
+    return createEcologyVisual(seed, radius, ecology, options);
+   }
   }
  }
 
- return { createVisual, createImpactRing, glowMap };
+ return { createVisual, createImpactRing, glowMap, lighting,
+  updateLighting: (sources, options) => lighting.update(sources, options),
+  resetLighting: () => lighting.reset(lightPosition),
+  dispose() { sharedSphere.dispose();lowSphere.dispose();diskRingGeo.dispose();impactRingGeo.dispose();beamConeGeo.dispose();glowMap.dispose(); }
+ };
 }

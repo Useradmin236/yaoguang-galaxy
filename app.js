@@ -576,7 +576,7 @@ function init(){
   corona=new THREE.Mesh(sphere,coronaMaterial());corona.scale.setScalar(5.75);scene.add(corona);
   halo=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTexture(),color:0x458fff,transparent:true,opacity:LOOK.haloOpacity*.24,depthWrite:false,blending:THREE.AdditiveBlending}));halo.scale.set(LOOK.haloScale*.92,LOOK.haloScale*.92,1);scene.add(halo);
   PLANETS.forEach(createBody);createEffects();dust=createDust({THREE,scene,LOOK,seeded});
-  blackHole=createBlackHole({THREE,scene,LOOK,hdrBoost});pickables.push(blackHole.surface,blackHole.pickProxy);
+  blackHole=createBlackHole({THREE,scene,LOOK,hdrBoost,renderer});pickables.push(blackHole.surface,blackHole.pickProxy);
   blackHoleLabel=makeLabel(`${SINGULARITY.name} <small>${SINGULARITY.au} AU</small>`,()=>state.mode==='system'?selectBody(SINGULARITY.id):navigate(SINGULARITY.id),'singularity-label');
   const updateSkyEventStatus=(id,story)=>{const status=$('sky-event-status');if(id&&story){status.hidden=false;status.dataset.event=id;status.querySelector('strong').textContent=story[0];status.querySelector('p').textContent=story[1];}else if(!skyEvents?.active&&!cosmicEvents?.active){status.hidden=true;status.dataset.event='';}};
   skyEvents=createSkyPhenomena({THREE,scene,camera,bodies,seventhLit:()=>!!discoveries?.has('seventh'),onChange:updateSkyEventStatus});

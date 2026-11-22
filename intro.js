@@ -67,7 +67,7 @@ export function createIntro({THREE,scene,camera,controls,renderer,star,corona,ha
   halo.material.opacity=haloOpacity()*(ignite+2.6*flare);
   const sky=smooth(span(t,...T.sky));scene.backgroundIntensity=skyIntensity()*sky;
   if(starField)starField.material.uniforms.uFade.value=sky;
-  if(belt)belt.material.opacity=.28*smooth(span(t,...T.belt));
+  if(belt)belt.material.opacity=.18*smooth(span(t,...T.belt));
   // A light front travels out across the orbits; each one flashes then settles.
   const n=order.length,lead=1.3,front=span(t,...T.sweep)*(n-1+2*lead)-lead;
   order.forEach((b,i)=>{
@@ -96,7 +96,7 @@ export function createIntro({THREE,scene,camera,controls,renderer,star,corona,ha
   const wasPlaying=phase==='playing';phase='done';listen(false);bloomGain=1;
   renderer.toneMappingExposure=LOOK.exposure;scene.backgroundIntensity=skyIntensity();
   if(starField)starField.material.uniforms.uFade.value=1;
-  if(belt)belt.material.opacity=.28;
+  if(belt)belt.material.opacity=.18;
   star.scale.copy(starScale);corona.scale.copy(coronaScale);halo.material.opacity=haloOpacity();
   for(const b of bodies)b.root.scale.setScalar(1);
   if(blackHole)blackHole.root.scale.setScalar(1);

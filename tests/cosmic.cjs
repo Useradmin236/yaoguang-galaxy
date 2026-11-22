@@ -90,9 +90,16 @@ async function browserChecks() {
   assert.equal(await page.locator('#system-map button[data-singularity="guixu"]').getAttribute('aria-current'), 'true');
   const lensState = await page.evaluate(() => ({
    strength: __cosmicTest.finish?.uniforms.uLensStrength.value || 0,
-   radius: __cosmicTest.finish?.uniforms.uLensRadius.value || 0
+   radius: __cosmicTest.finish?.uniforms.uLensRadius.value || 0,
+   localReady: __cosmicTest.blackHole.optics.uniforms.uBackgroundReady.value,
+   localGain: __cosmicTest.blackHole.optics.uniforms.uBackgroundGain.value,
+   capture: __cosmicTest.blackHole.optics.uniforms.uCaptureRect.value.toArray()
   }));
-  assert.ok(lensState.strength > 0.25 && lensState.radius > 0.02, `expected active screen lensing, got ${JSON.stringify(lensState)}`);
+  assert.ok(lensState.radius > 0.02, `expected a resolved lens, got ${JSON.stringify(lensState)}`);
+  if(lensState.localReady > .5){
+   assert.ok(lensState.localGain > 0 && lensState.capture[2] > 1 && lensState.capture[3] > 1, 'local optics must sample an actual background capture');
+   assert.equal(lensState.strength, 0, 'local optics must suppress duplicate post lensing');
+  }else assert.ok(lensState.strength > .25, `expected post lensing fallback, got ${JSON.stringify(lensState)}`);
   await shot('03-blackhole-closeup-hdr');
   mark('Guixu closeup activates gravitational lensing and system map marker');
 

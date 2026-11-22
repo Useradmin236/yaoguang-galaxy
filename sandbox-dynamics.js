@@ -1166,7 +1166,7 @@ export function createSandboxDynamics(runtime){
       const rocheS = stellarRocheRadius(st.radius, bh);
       if (d2 < Math.pow(rocheS * 1.85, 2)) {
        const d = Math.sqrt(d2);
-       const stress = THREE.MathUtils.smoothstep(d, rocheS * 1.85, rocheS * 0.82);
+       const stress = 1 - THREE.MathUtils.smoothstep(d, rocheS * 0.82, rocheS * 1.85);
        st._maxTidalThisStep = Math.max(st._maxTidalThisStep || 0, stress);
        st._tidalTarget = bh;
 
@@ -1318,7 +1318,7 @@ export function createSandboxDynamics(runtime){
        : Math.max(7.2, attr.radius * 4.5 + p.radius);
       if (d2 < Math.pow(rocheR * 1.9, 2)) {
        const d = Math.sqrt(d2);
-       const stress = THREE.MathUtils.smoothstep(d, rocheR * 1.9, rocheR * 0.94);
+       const stress = 1 - THREE.MathUtils.smoothstep(d, rocheR * 0.94, rocheR * 1.9);
        if (stress > (p._maxTidalThisStep || 0)) {
         p._maxTidalThisStep = stress;
         p._tidalTarget = attr;

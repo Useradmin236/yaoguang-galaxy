@@ -237,15 +237,20 @@ async function runChecks() {
   mark('nbody-verlet-calm-wide-startup-and-100x-speed');
 
   // 4. Black Hole Roche Planetary Tidal Disruption (TDE)
+  // The preceding 100x burst changes orbital phases; give TDE its own fixture.
+  await clickUI(page, '#sb-reset-btn');
+  await page.waitForFunction(() => window.observatory.sandbox.stats().alivePlanets === 6);
   await setUISpeed(page, 1.5);
-  await page.evaluate(() => {
+  const tdeSetup=await page.evaluate(() => {
    const sb = window.observatory.sandbox;
    sb.setOverlays(true);
    sb.setBhMass(22);
    sb.flingBody('guixu', [-24, 1.5, 10], [0.8, 0, -1.2]);
-   sb.flingBody('jixi', [-4, 1.5, 22], [-15.5, 0, -9.0]);
+   return sb.flingBody('jixi', [-4, 1.5, 22], [-15.5, 0, -9.0]);
   });
-  await page.waitForFunction(() => window.observatory.sandbox.stats().disrupted >= 1, null, { timeout: 12000 });
+  assert.equal(tdeSetup,true,'TDE victim must still be alive when launched');
+  try{await page.waitForFunction(() => window.observatory.sandbox.stats().disrupted >= 1, null, { timeout: 12000 });}
+  catch(error){const s=await page.evaluate(()=>window.observatory.sandbox.stats());console.error('TDE failure state: '+JSON.stringify({simTime:s.simTime,allowBreakup:s.allowBreakup,entities:s.entities}));throw error;}
   await page.waitForTimeout(700);
   const tdeStats = await page.evaluate(() => window.observatory.sandbox.stats());
   report.metrics.tde = tdeStats;
@@ -411,6 +416,11 @@ async function runChecks() {
   // 11. NEW Phase 2: Gravitational Slingshot Range -> Auto +Δv Boost & Slingshot Easter Egg
   await clickUI(page, '[data-scenario="slingshot"]');
   await setUISpeed(page, 1.6);
+  // Drive the actual integrator until the encounter, independently of GPU frame pacing.
+  await page.evaluate(() => {
+   const sb = window.observatory.sandbox;
+   for (let t = 0; t < 8 && sb.stats().slingshots < 1; t += .04) sb.update({ dt: .04 });
+  });
   await page.waitForFunction(() => window.observatory.sandbox.stats().slingshots >= 1 && window.observatory.sandbox.unlockedEggs.includes('slingshot-master'), null, { timeout: 14000 });
   await page.waitForTimeout(350);
   const ssStats = await page.evaluate(() => window.observatory.sandbox.stats());
@@ -430,7 +440,7 @@ async function runChecks() {
   assert.ok(agStats.unlockedEggs.includes('anti-gravity'), 'anti-gravity Easter egg must unlock');
 
   await clickUI(page, '[data-phenom="big-bang"]');
-  await page.waitForTimeout(550);
+  await page.waitForFunction(() => window.observatory.sandbox.stats().activeDebris >= 800, null, { timeout: 8000 });
   const bbStats = await page.evaluate(() => window.observatory.sandbox.stats());
   report.metrics.bigBang = bbStats;
   assert.ok(bbStats.bigBangs >= 1, 'Big Bang rebirth must execute');
@@ -509,6 +519,7 @@ async function runChecks() {
   await clickUI(page, '#sb-insp-nobreakup');
   await typeNum(page, '#sb-insp-spin-num', 175);
   await typeNum(page, '#sb-insp-temp-num', 2800);
+  assert.equal(await page.evaluate(() => window.observatory.sandbox.stats().planets.find(p => p.id === 'lingxi')?.temperature), 2800, 'paused inspector temperature input must apply exactly 2800 K');
   await setUISpeed(page, 1.5);
   await page.waitForTimeout(900);
   const spinProtected = await page.evaluate(() => {
@@ -526,7 +537,7 @@ async function runChecks() {
   assert.ok(spinProtected.spinRatio >= 1.4, `spinRatio must exceed critical 1.0 (got ${spinProtected.spinRatio})`);
   assert.equal(spinProtected.inspHidden, false, 'upgraded inspector must be visible');
   assert.equal(spinProtected.noBreakup, true, 'fine inspector lock must apply to the selected body');
-  assert.equal(spinProtected.temp, 2800, 'fine inspector temperature input must apply 2800 K');
+  assert.ok(spinProtected.temp > 2500 && spinProtected.temp <= 2800, 'set temperature must remain hot while resuming thermal evolution');
   assert.equal(await page.locator('#sb-insp-fine-tab').getAttribute('aria-selected'), 'true', 'fine inspector tab must be selected');
   assert.equal(await page.locator('#sb-insp-common').isVisible(), false, 'common inspector page must fold when fine is selected');
   await page.screenshot({ path: path.join(OUT, '14-phase3a-inspector-spin-lock.png') });
@@ -611,6 +622,7 @@ async function runChecks() {
   mark('phase3b-grazing-mass-loss-ring-moon-and-log');
 
   // 16. NEW Phase 3B: Anti-Dizzy Spatial Reference Frame (Polar AU Grid, Star-Map Radar, Body List & Off-Screen Edge Indicators)
+  if (!await page.evaluate(() => window.observatory.sandbox.overlays)) await clickUI(page, '#sb-overlay-btn');
   await page.evaluate(() => {
    const sb = window.observatory.sandbox;
    sb.selectEntity('qitang');
@@ -661,7 +673,8 @@ async function runChecks() {
   assert.equal(await page.locator('#sb-vec-toggle').getAttribute('aria-expanded'), 'true', 'fine inspector vector foldout must be expanded');
   await typeNum(page, '#sb-vec-px', '88');
   await typeNum(page, '#sb-vec-vy', '65');
-  await typeNum(page, '#sb-speed-num', '250');
+  // Read physical edits while paused; 250x evolution can immediately accrete
+  // nearby bodies and change the entered mass, temperature and position.
   const freeNumRes = await page.evaluate(() => {
    const sb = window.observatory.sandbox;
    const st = sb.stats();
@@ -678,6 +691,9 @@ async function runChecks() {
     alive: !!m
    };
   });
+  await typeNum(page, '#sb-speed-num', '250');
+  freeNumRes.timeScale = await page.evaluate(() => window.observatory.sandbox.timeScale);
+  await setUISpeed(page, 0);
   report.metrics.phase31FreeNumeric = freeNumRes;
   assert.equal(freeNumRes.timeScale, 250, `free speed input must allow >100x (got ${freeNumRes.timeScale})`);
   assert.equal(freeNumRes.gravityScale, 12, `free gravity input must allow >5x (got ${freeNumRes.gravityScale})`);
@@ -688,7 +704,6 @@ async function runChecks() {
   assert.equal(freeNumRes.radius, 26, `free entity radius input must accept 26 R (got ${freeNumRes.radius})`);
   assert.equal(freeNumRes.temp, 12000, `free entity temp input must accept 12000 K (got ${freeNumRes.temp})`);
   assert.ok(Math.abs(freeNumRes.posX - 88) < 2, `vector X direct input must move body to X=88 (got ${freeNumRes.posX})`);
-  await setUISpeed(page, 0);
   await closeDisclosure(page, '#sb-director-menu');
   mark('phase31-free-numeric-inputs-and-vector-editor');
 

@@ -1,5 +1,6 @@
 // Observatory-independent director panels. Runtime wiring stays in the controller.
 import { SPAWN_CATALOG } from './sandbox-bodies.js';
+import { getWorldEcology } from './world-ecologies.js';
 import { SANDBOX_SCENARIOS, SANDBOX_PHENOMENA, SANDBOX_EGGS } from './sandbox-scenarios.js';
 
 // DOM disclosure helpers. Runtime may use them after programmatic tool changes.
@@ -95,12 +96,14 @@ function spawnCategory(body) {
 function spawnPreview(body) {
  const ecology = body.previewLabel || body.biomeLabel
   || (body.hint || '').split(' · ')[0] || body.label || body.short;
+ const terrain = getWorldEcology(body.ecology || ({'moon-ice':'ice-fractures', rocky:'archipelago', gas:'jupiter-storms', 'brown-dwarf':'hot-jupiter', comet:'ice-fractures'})[body.id]);
+ const previewStyle = terrain ? ';--sb-surface:url(\'./vendor/textures/' + terrain.albedo + '\')' : '';
  return '<button type="button" class="sb-spawn-chip" data-spawn="' + html(body.id)
   + '" data-ecology="' + html(body.ecology || '')
   + '" aria-pressed="false" title="' + html(body.hint || body.label) + '">'
   + '<span class="sb-sp-preview" data-kind="' + html(body.kind)
-  + '" style="--sb-body-color:' + html(body.color || '#a2cbe6') + '" aria-hidden="true">'
-  + html(body.icon) + '</span><span class="sb-sp-copy"><span>' + html(body.label || body.short)
+  + '" style="--sb-body-color:' + html(body.color || '#a2cbe6') + html(previewStyle) + '" aria-hidden="true">'
+  + (terrain ? '' : html(body.icon)) + '</span><span class="sb-sp-copy"><span>' + html(body.label || body.short)
   + '</span><small>' + html(ecology) + '</small></span></button>';
 }
 
@@ -174,7 +177,6 @@ export function createInspector() {
    <span id="sb-insp-orbit-pill" class="sb-insp-pill">近圆轨道</span>
    <button id="sb-insp-close" type="button" class="sb-insp-close" aria-label="关闭面板">×</button>
   </div>
-  <div class="sb-insp-readout"><span>公转速率</span><strong id="sb-insp-spd">0 km/s</strong></div>
   <div class="sb-insp-tabs" role="tablist" aria-label="天体操作层级">
    <button id="sb-insp-common-tab" type="button" class="sb-insp-tab" role="tab" data-insp-tab="common" aria-controls="sb-insp-common" aria-selected="true">常用</button>
    <button id="sb-insp-fine-tab" type="button" class="sb-insp-tab" role="tab" data-insp-tab="fine" aria-controls="sb-insp-fine" aria-selected="false" tabindex="-1">精调</button>
@@ -243,6 +245,7 @@ export function createInspector() {
   </section>
   <section id="sb-insp-fine" class="sb-insp-page" data-insp-page="fine" role="tabpanel" aria-labelledby="sb-insp-fine-tab" hidden>
    <p class="sb-fine-note">点击数字自由输入；半径、自转、温度与空间矢量在此精调。</p>
+   <div class="sb-insp-readout"><span>实时速率 / 弹弓增益</span><strong id="sb-insp-spd">0 km/s</strong></div>
   <div class="sb-insp-metrics">
    <div><span>表面逃逸速度</span><strong id="sb-insp-vesc">0 km/s</strong></div>
    <div><span>离心自转比</span><strong id="sb-insp-spin-ratio">0%</strong></div>

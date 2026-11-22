@@ -244,7 +244,7 @@ export function createCosmicSandbox({
     float axisLine=max(1.-min(abs(vXZ.x)/(axFwX*1.15),1.),1.-min(abs(vXZ.y)/(axFwZ*1.15),1.))*step(16.,dist);
     float clearCore=smoothstep(3.8,9.8,vMinDist);
     float baseVis=(.034+vMaxWell*.25+vGwGlow*.48)*radialFade*uStrength*clearCore;
-    float polarVis=(polarRing*(.12+.09*isMajor)+axisLine*.11)*radialFade*clearCore*(.65+uStrength*.45);
+    float polarVis=(polarRing*(.12+.09*isMajor)+axisLine*.11)*radialFade*clearCore*uStrength;
     vec3 baseCol=mix(uColor,uAccent,clamp(vMaxWell*.78,0.,1.));
     baseCol=mix(baseCol,vec3(.88,.76,1.),clamp(vGwGlow*.85,0.,1.));
     vec3 polarCol=mix(vec3(.62,.86,1.),uAccent,isMajor*.55);
@@ -533,6 +533,7 @@ export function createCosmicSandbox({
    }`
  });
  const rocheVeil = new THREE.Mesh(veilGeo, veilMat);
+ rocheVeil.name = 'Roche mass transfer';
  rocheVeil.frustumCulled = false;
  rocheVeil.visible = false;
  rocheVeil.renderOrder = 3;
@@ -1667,7 +1668,7 @@ export function createCosmicSandbox({
   }
   if (closestPair) {
    const [pSt, pBh] = closestPair;
-   const bridgeStrength = THREE.MathUtils.clamp(THREE.MathUtils.smoothstep(closestDist, 64, 24) * Math.min(1.35, pBh.mass / 10), 0, 1);
+   const bridgeStrength = THREE.MathUtils.clamp((1 - THREE.MathUtils.smoothstep(closestDist, 24, 64)) * Math.min(1.35, pBh.mass / 10), 0, 1);
    if (bridgeStrength > 0.01) {
     rocheVeil.visible = true;
     vA.copy(pBh.pos).sub(pSt.pos);
@@ -1702,7 +1703,7 @@ export function createCosmicSandbox({
   const aliveStarsForEra = sim.entities.filter(x => x.alive && x.kind === 'star');
   for (const e of sim.entities) {
    const tempHeat = isLightKind(e.kind) && e.kind !== 'probe' ? THREE.MathUtils.smoothstep(e.temperature || 280, 1050, 2650) : 0;
-   const tempFrost = isLightKind(e.kind) && e.kind !== 'probe' ? THREE.MathUtils.smoothstep(185, 55, e.temperature || 280) : 0;
+   const tempFrost = isLightKind(e.kind) && e.kind !== 'probe' ? 1 - THREE.MathUtils.smoothstep(e.temperature || 280, 55, 185) : 0;
    const spinGlow = THREE.MathUtils.smoothstep(e._spinRatio || 0, 0.78, 1.22);
    const ox = e.oblateXZ || 1;
    const oy = e.oblateY || 1;
@@ -1863,7 +1864,7 @@ export function createCosmicSandbox({
   gridUniforms.uGwRadius.value = gwWave.radius;
   gridUniforms.uGwAmp.value = gwWave.amp;
   gridUniforms.uPhase.value = simAge;
-  gridUniforms.uStrength.value = config.overlays ? 0.94 : (gwWave.active ? 0.65 : 0.40);
+  gridUniforms.uStrength.value = config.overlays ? 0.94 : (gwWave.active ? 0.65 : 0.12);
 
   if (belt) belt.position.lerp(sim.barycenter, 0.06);
 
@@ -2088,7 +2089,11 @@ export function createCosmicSandbox({
    const dist = Math.max(camera.position.distanceTo(e.pos), 1);
    const screenR = (e.radius / dist) * innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
    e.labelEl.style.left = `${x.toFixed(1)}px`;
-   e.labelEl.style.top = `${(y + Math.max(16, Math.min(48, screenR + 14))).toFixed(1)}px`;
+   // Close-ups need the full projected radius: a fixed 48px offset put the
+   // name in the middle of planets and across the probe's metal bus.
+   const labelY = y + Math.max(16, screenR + 20);
+   e.labelEl.hidden = labelY > innerHeight - 105;
+   e.labelEl.style.top = `${labelY.toFixed(1)}px`;
    const small = e.labelEl.querySelector('small');
    if (small) {
     if (e.kind === 'probe') {
@@ -5215,6 +5220,8 @@ export function createCosmicSandbox({
   if (Array.isArray(posArr) && posArr.length === 3) {
    entity.pos.set(posArr[0], posArr[1], posArr[2]);
    entity.prevPos.copy(entity.pos);
+   const history = entity.isOriginal ? entity.visual?.history : entity.history;
+   if (history) history.length = 0;
   }
   if (Array.isArray(velArr) && velArr.length === 3) {
    entity.vel.set(velArr[0], velArr[1], velArr[2]);
@@ -5471,7 +5478,7 @@ export function createCosmicSandbox({
    return born;
   }
  });
- const remnantDisplay = createRemnantDisplay({THREE, parent: root, engine: conservation});
+ const remnantDisplay = createRemnantDisplay({THREE, parent: root, engine: conservation, lighting: bodyFactory.lighting});
 
  const dustEntity={id:'visual-dust',name:'游离尘埃',kind:'dust',mass:0,radius:2,alive:true,pos:new THREE.Vector3(),vel:new THREE.Vector3()};
  function visualsFor(e) {
@@ -5486,8 +5493,8 @@ export function createCosmicSandbox({
  }
  function capturePrivate() { const userSlot=savedSnapshot;saveSnapshot(true);const point=savedSnapshot;savedSnapshot=userSlot;return point; }
  const civilizations=createCivilizationEngine({getVisual:e=>e.dynVisual||e.body?.surface,getTemperature:e=>equilibriumTempAt(e.pos,e),getThreat:e=>weapons.isFoilThreatened(e),onEvent:(title,detail,kind)=>announceEvent(title,detail,kind)});
- const strikes=createStrikeController({THREE,spawnDebris,spawnShockwave,detonate:id=>detonateBody(id),onDisaster:(e,event)=>civilizations.notifyDisaster(e,event),onEvent:(title,detail,kind)=>announceEvent(title,detail,kind),getConservation:()=>config.conservation?conservation:null});
- const weapons=createSandboxWeapons({THREE,parent:root,camera,getEntities:()=>[...(sim?.entities||[]),...(activeDebrisCount?[dustEntity]:[])],getVisuals:visualsFor,
+ const strikes=createStrikeController({THREE,parent:root,spawnDebris,spawnShockwave,detonate:id=>detonateBody(id),onDisaster:(e,event)=>civilizations.notifyDisaster(e,event),onEvent:(title,detail,kind)=>announceEvent(title,detail,kind),getConservation:()=>config.conservation?conservation:null});
+ const weapons=createSandboxWeapons({THREE,parent:root,camera,skyTexture:scene.background,getEntities:()=>[...(sim?.entities||[]),...(activeDebrisCount?[dustEntity]:[])],getVisuals:visualsFor,
   onStrike:strikes.strike,onFlatten:e=>civilizations.notifyDisaster(e,{reason:'空间降维',instant:true}),
   onTransit:e=>{if(e.dynVisual)e.dynVisual.root.position.copy(e.pos);if(e.body)e.body.root.position.copy(e.pos);},
   capture:capturePrivate,restore:point=>restoreSnapshot(point,true),onEvent:(title,detail,kind)=>announceEvent(title,detail,kind)});

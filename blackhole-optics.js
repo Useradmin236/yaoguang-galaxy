@@ -84,11 +84,13 @@ vec4 bhPlasma(vec3 p,vec3 toObserver){
  float frequency=doppler*gravity;
  float heat=pow(1.45/max(r,1.45),.72)*(1.+hotSpot*.3+uFlare*.12);
  vec3 warm=mix(vec3(.48,.085,.022),vec3(1.,.53,.17),clamp(heat,0.,1.));
- vec3 hot=mix(warm,vec3(.78,.91,1.),smoothstep(.89,1.22,frequency));
+ vec3 hot=mix(warm,vec3(.78,.91,1.),.72*smoothstep(.94,1.34,frequency));
  hot=mix(hot,vec3(.95,.975,1.),hotSpot*.25);
  // A restrained look tint cannot erase the physical blue/white versus red shift.
  hot*=mix(vec3(1.),clamp(uPalette,vec3(.65),vec3(1.2)),.16);
- float beaming=clamp(pow(doppler,3.)*gravity, .16, 3.4);
+ // Keep the approaching side brighter, but retain flow detail before bloom.
+ float rawBeaming=clamp(pow(doppler,3.)*gravity,.16,3.4);
+ float beaming=rawBeaming/(1.+rawBeaming*.35);
  return vec4(hot*beaming*(.66+heat*.54)*(1.+uFlare*.6),density);
 }
 `;

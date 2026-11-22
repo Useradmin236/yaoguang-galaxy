@@ -6,6 +6,11 @@ import os
 ROOT = Path(__file__).resolve().parent
 os.chdir(ROOT)
 
+class PreviewServer(ThreadingHTTPServer):
+    # Chromium opens many module/texture connections during a cold page load.
+    # Windows rejects connections beyond the default five-entry listen backlog.
+    request_queue_size = 64
+
 class Handler(SimpleHTTPRequestHandler):
     def allowed(self):
         path = urlsplit(self.path).path
@@ -34,4 +39,4 @@ class Handler(SimpleHTTPRequestHandler):
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', '43178'))
     print(f'Alkaid 3D: http://127.0.0.1:{port}', flush=True)
-    ThreadingHTTPServer(('127.0.0.1', port), Handler).serve_forever()
+    PreviewServer(('127.0.0.1', port), Handler).serve_forever()

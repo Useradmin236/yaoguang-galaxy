@@ -5,7 +5,7 @@ const world=(id)=>({albedo:`worlds/${id}-albedo.webp`,relief:`worlds/${id}-relie
 const baked=(id)=>({albedo:`ecologies/${id}-albedo.png`,relief:`ecologies/${id}-relief.png`,material:`ecologies/${id}-material.png`,emission:true});
 const cloud=(id)=>`worlds/${id}-clouds.webp`;
 const rows=[
- {id:'archipelago',label:'蓝海群岛',family:'rocky',color:'#539fbb',...baked('archipelago'),clouds:'ecologies/cyclone-clouds.png',cloud:.64,atmosphere:'#70b8ff',roughness:.72,habitable:true,topology:'火山岛弧、浅海大陆架、极地冰盖'},
+ {id:'archipelago',label:'蓝海群岛',family:'rocky',color:'#539fbb',...baked('archipelago'),clouds:'ecologies/cyclone-clouds.png',cloud:.48,atmosphere:'#70b8ff',roughness:.72,habitable:true,topology:'火山岛弧、浅海大陆架、极地冰盖'},
  {id:'ocean',label:'全球深海',family:'rocky',color:'#266b9b',...world('lingxi'),clouds:cloud('lingxi'),cloud:.72,atmosphere:'#5bafff',roughness:.7,habitable:true,topology:'全球洋、零散岛屿、深海与热带气旋'},
  {id:'alpine',label:'银白高地',family:'rocky',color:'#bbcdd0',...world('jixi'),clouds:cloud('jixi'),cloud:.18,atmosphere:'#8dbad4',roughness:.8,topology:'大片高反照高地、冰冠、浅青海湾'},
  {id:'forest',label:'苔青生物圈',family:'rocky',color:'#79a784',...world('xunqi'),clouds:cloud('xunqi'),cloud:.43,atmosphere:'#8abccb',roughness:.86,habitable:true,topology:'连片苔青大陆、河口、湿润水岸'},

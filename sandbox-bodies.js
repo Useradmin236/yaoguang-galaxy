@@ -1,3 +1,4 @@
+import {createSandboxBlackHoleVisual} from './blackhole-optics.js';
 // Texture-backed visual factories and spawn catalog. All assets are local.
 import {surfaceMaterial,cloudMaterial,atmosphereMaterial,ringMaterial,probeMaterial,getStellarLighting} from './materials.js';
 import {ECOLOGY_SPAWN_CATALOG,getWorldEcology,selectWorldEcology} from './world-ecologies.js';
@@ -156,8 +157,6 @@ export function createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK,
  const materialOptions = { lighting, hdrBoost, cloudDrift: .008 / (Math.PI * 2) };
  const sharedSphere = new THREE.SphereGeometry(1, 72, 48);
  const lowSphere = new THREE.SphereGeometry(1, 24, 18);
- const diskRingGeo = new THREE.RingGeometry(1.55, 5.2, 96, 1);
- diskRingGeo.rotateX(-Math.PI / 2);
  const impactRingGeo = new THREE.RingGeometry(1.30, 2.85, 112, 1);
  impactRingGeo.rotateX(-Math.PI / 2);
  const beamConeGeo = new THREE.ConeGeometry(1.0, 1.0, 28, 1, true);
@@ -499,156 +498,6 @@ export function createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK,
   };
  }
 
- function createBlackHoleVisual(seed, radius) {
-  const root = new THREE.Group();
-  const tilt = new THREE.Group();
-  tilt.rotation.set(0.22, 0, -0.18);
-  root.add(tilt);
-
-  // Pure black event horizon sphere
-  const horizonMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
-  const surface = new THREE.Mesh(sharedSphere, horizonMat);
-  surface.renderOrder = 2;
-  root.add(surface);
-
-  // Thin crisp Einstein photon ring
-  const photonMat = new THREE.ShaderMaterial({
-   uniforms: { uHdr: hdrBoost, uFlare: { value: 0 } },
-   transparent: true,
-   depthWrite: false,
-   blending: THREE.AdditiveBlending,
-   vertexShader: `
-    varying vec3 vNormal,vWorld;
-    void main(){
-     vNormal=normalize(mat3(modelMatrix)*normal);
-     vWorld=(modelMatrix*vec4(position,1.)).xyz;
-     gl_Position=projectionMatrix*viewMatrix*vec4(vWorld,1.);
-    }`,
-   fragmentShader: `
-    precision highp float;
-    varying vec3 vNormal,vWorld;
-    uniform float uHdr,uFlare;
-    void main(){
-     vec3 V=normalize(cameraPosition-vWorld);
-     float edge=1.-abs(dot(normalize(vNormal),V));
-     float ring=exp(-pow((edge-.86)*18.,2.));
-     vec3 col=vec3(1.,.86,.62)*mix(1.0,1.45,uHdr)*(1.+uFlare*.6);
-     gl_FragColor=vec4(col,clamp(ring*.92,0.,1.));
-     #include <tonemapping_fragment>
-     #include <colorspace_fragment>
-    }`
-  });
-  const photon = new THREE.Mesh(sharedSphere, photonMat);
-  photon.scale.setScalar(1.26);
-  photon.renderOrder = 3;
-  root.add(photon);
-
-  // Relativistic Doppler-beamed accretion disk
-  const diskUniforms = {
-   uTime: { value: 0 },
-   uSeed: { value: seed },
-   uFlare: { value: 0 },
-   uHdr: hdrBoost
-  };
-  const diskMat = new THREE.ShaderMaterial({
-   uniforms: diskUniforms,
-   transparent: true,
-   depthWrite: false,
-   side: THREE.DoubleSide,
-   blending: THREE.AdditiveBlending,
-   vertexShader: `
-    varying vec3 vLocal;
-    void main(){
-     vLocal=position;
-     gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
-    }`,
-   fragmentShader: `
-    precision highp float;
-    varying vec3 vLocal;
-    uniform float uTime,uSeed,uFlare,uHdr;
-    ${NOISE_GLSL}
-    void main(){
-     float r=length(vLocal.xz);
-     float u=clamp((r-1.55)/(5.2-1.55),0.,1.);
-     float ang=atan(vLocal.z,vLocal.x);
-     float spiral=ang+4.5/max(r,.7)-uTime*(2.2-u*1.1);
-     float n=fbm3(vec3(cos(spiral)*2.4,u*5.5+uSeed,sin(spiral)*2.4));
-     float doppler=.76+.34*cos(ang+0.6);
-     float inner=smoothstep(0.,.14,u);
-     float outer=1.-smoothstep(.45,1.,u);
-     float glow=(.35+.65*n)*inner*outer*doppler;
-     vec3 col=mix(vec3(.92,.40,.14),vec3(1.,.78,.42),smoothstep(.1,.75,1.-u));
-     col=mix(col,vec3(1.,.96,.88),smoothstep(.65,1.,(1.-u)*doppler));
-     col*=mix(.92,1.38,uHdr)*(1.+uFlare*.55);
-     gl_FragColor=vec4(col,clamp(glow*.88,0.,1.));
-     #include <tonemapping_fragment>
-     #include <colorspace_fragment>
-    }`
-  });
-  const disk = new THREE.Mesh(diskRingGeo, diskMat);
-  disk.renderOrder = 3;
-  tilt.add(disk);
-
-  // Subtle vertical gravitational-lensed halo arch (perpendicular thin ring)
-  const arch = new THREE.Mesh(diskRingGeo, diskMat);
-  arch.rotation.x = Math.PI * 0.48;
-  arch.scale.set(0.68, 1, 0.68);
-  arch.renderOrder = 3;
-  tilt.add(arch);
-
-  // Faint relativistic polar jets that surge during feeding / flare
-  const jetMat = new THREE.ShaderMaterial({
-   uniforms: { uFlare: { value: 0 }, uHdr: hdrBoost },
-   transparent: true,
-   depthWrite: false,
-   side: THREE.DoubleSide,
-   blending: THREE.AdditiveBlending,
-   vertexShader: `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-   fragmentShader: `
-    precision highp float;
-    varying vec2 vUv;
-    uniform float uFlare,uHdr;
-    void main(){
-     float fade=smoothstep(0.,.7,vUv.y)*(1.-smoothstep(.92,1.,vUv.y));
-     vec3 col=mix(vec3(.52,.74,1.),vec3(1.,.92,.82),vUv.y)*mix(.9,1.4,uHdr);
-     gl_FragColor=vec4(col,clamp(fade*(.16+uFlare*.42),0.,1.));
-     #include <tonemapping_fragment>
-     #include <colorspace_fragment>
-    }`
-  });
-  const jetTop = new THREE.Mesh(beamConeGeo, jetMat);
-  jetTop.scale.set(0.85, 10, 0.85);
-  jetTop.rotation.x = Math.PI;
-  jetTop.position.y = 5.4;
-  tilt.add(jetTop);
-
-  const jetBot = new THREE.Mesh(beamConeGeo, jetMat);
-  jetBot.scale.set(0.85, 10, 0.85);
-  jetBot.position.y = -5.4;
-  tilt.add(jetBot);
-
-  root.scale.setScalar(radius);
-
-  return {
-   root,
-   surface,
-   colorHex: '#f2be7e',
-   update(age, entity) {
-    diskUniforms.uTime.value = age;
-    diskUniforms.uFlare.value = entity.flare || 0;
-    photonMat.uniforms.uFlare.value = entity.flare || 0;
-    jetMat.uniforms.uFlare.value = entity.flare || 0;
-    root.scale.setScalar(entity.radius);
-   },
-   dispose() {
-    horizonMat.dispose();
-    photonMat.dispose();
-    diskMat.dispose();
-    jetMat.dispose();
-   }
-  };
- }
-
  function createProbeVisual(seed, radius) {
   const root = new THREE.Group();root.scale.setScalar(radius);
   const geometries = [], materials = [];
@@ -888,8 +737,8 @@ export function createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK,
    case 'star-blue': return createStarVisual('blue', seed, radius);
    case 'star-red': return createStarVisual('red', seed, radius);
    case 'neutron': return createNeutronVisual(seed, radius);
-   // Injection point for the separate black-hole worker; legacy block stays intact.
-   case 'bh': return blackHoleFactory ? blackHoleFactory({ THREE, seed, radius, hdrBoost, lighting, lightPosition, LOOK }) : createBlackHoleVisual(seed, radius);
+   // Standalone factory callers use the same optics as the observatory.
+   case 'bh': return (blackHoleFactory || createSandboxBlackHoleVisual)({ THREE, seed, radius, hdrBoost, lighting, lightPosition, LOOK });
    case 'probe': return createProbeVisual(seed, radius);
    case 'brown-dwarf': return createEcologyVisual(seed, radius, getWorldEcology('hot-jupiter'), options);
    default: {
@@ -903,6 +752,6 @@ export function createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK,
  return { createVisual, createImpactRing, glowMap, lighting,
   updateLighting: (sources, options) => lighting.update(sources, options),
   resetLighting: () => lighting.reset(lightPosition),
-  dispose() { sharedSphere.dispose();lowSphere.dispose();diskRingGeo.dispose();impactRingGeo.dispose();beamConeGeo.dispose();glowMap.dispose(); }
+  dispose() { sharedSphere.dispose();lowSphere.dispose();impactRingGeo.dispose();beamConeGeo.dispose();glowMap.dispose(); }
  };
 }

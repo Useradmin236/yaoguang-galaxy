@@ -1,3 +1,5 @@
+import {STELLAR_LIGHTING_GLSL} from './stellar-lighting.js';
+
 // Renderer-independent, bounded massive remnants. Units follow the sandbox:
 // thermal = mass * .002 * temperature; potential uses the SAME softened kernel
 // as force. Hook multipliers/softening must be symmetric and position-independent.
@@ -513,12 +515,30 @@ export function createConservationEngine({
   beginTransaction,endTransaction,abortTransaction,beginHostStep,endHostStep};
 }
 
-export function createRemnantDisplay({THREE,parent,engine}){
- const mesh=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,2),new THREE.MeshBasicMaterial({color:0xff8f3a}),64);
+export function createRemnantDisplay({THREE,parent,engine,lighting=null}){
+ const rock=new THREE.IcosahedronGeometry(1,1),vertices=rock.attributes.position;
+ for(let i=0;i<vertices.count;i++){const x=vertices.getX(i),y=vertices.getY(i),z=vertices.getZ(i),s=1+.12*Math.sin(x*17+y*11+z*7);vertices.setXYZ(i,x*s,y*s,z*s);}rock.computeVertexNormals();
+ const material=new THREE.ShaderMaterial({uniforms:lighting?.uniforms||{uStarCount:{value:0},uStarPositions:{value:[new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3()]},uStarColors:{value:[new THREE.Color(),new THREE.Color(),new THREE.Color()]},uStarPowers:{value:[0,0,0]},uLightDistance:{value:40},uLightExposure:{value:1},uPrimaryPosition:{value:new THREE.Vector3()},uUsePrimary:{value:0}},
+  vertexShader:`varying vec3 vWorld,vNormal,vRock,vTint;
+   void main(){mat4 pose=modelMatrix*instanceMatrix;vWorld=(pose*vec4(position,1.)).xyz;vNormal=normalize(mat3(pose)*normal);vRock=position;vTint=instanceColor;gl_Position=projectionMatrix*viewMatrix*vec4(vWorld,1.);}`,
+  fragmentShader:`varying vec3 vWorld,vNormal,vRock,vTint;
+   ${STELLAR_LIGHTING_GLSL}
+   void main(){vec3 N=normalize(vNormal),light=vec3(.12);for(int i=0;i<3;i++){if(i>=uStarCount)break;vec3 L=normalize(stellarPosition(i)-vWorld);light+=stellarRadiance(i,vWorld)*max(dot(N,L),0.);}
+    float grain=.65+.35*sin(dot(vRock,vec3(29.,17.,23.))),crack=pow(1.-abs(sin(dot(vRock,vec3(9.,15.,6.)))),14.);
+    float heat=clamp((vTint.g-.25)*2.,0.,1.);vec3 crust=vec3(.22,.105,.055)*grain;
+    vec3 emission=mix(vec3(.7,.04,.002),vec3(1.,.46,.05),heat)*(.22+crack*1.4)*heat;
+    gl_FragColor=vec4(crust*light+emission,1.);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+   }`});
+ const mesh=new THREE.InstancedMesh(rock,material,64);mesh.setColorAt(0,new THREE.Color(1,.5,.035));
  mesh.name='Massive gravitational remnants';mesh.frustumCulled=false;mesh.count=0;parent.add(mesh);
  const dummy=new THREE.Object3D(),color=new THREE.Color();
  const positions=new Float32Array(64*3),geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));
- const points=new THREE.Points(geometry,new THREE.PointsMaterial({color:0xffb86e,size:2.8,transparent:true,opacity:.45,depthWrite:false,blending:THREE.AdditiveBlending}));points.frustumCulled=false;parent.add(points);
+ const glow=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+  vertexShader:'void main(){vec4 p=modelViewMatrix*vec4(position,1.);gl_PointSize=clamp(160./max(-p.z,1.),2.,20.);gl_Position=projectionMatrix*p;}',
+  fragmentShader:'void main(){float r=length(gl_PointCoord*2.-1.);if(r>1.)discard;float a=exp(-r*r*5.)*(1.-smoothstep(.4,1.,r))*.38;gl_FragColor=vec4(1.,.35,.06,a);}'});
+ const points=new THREE.Points(geometry,glow);points.frustumCulled=false;parent.add(points);
  function update(){
   const visible=engine.fragments.filter(f=>!f.dimensionState);
   mesh.count=visible.length;geometry.setDrawRange(0,mesh.count);

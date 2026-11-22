@@ -56,16 +56,23 @@ export function createSandboxWeapons({THREE,parent,camera,getEntities=()=>[],get
  }
  const sky=skyTexture||makeSky();
  const portalShader=ownMaterial(new THREE.ShaderMaterial({side:THREE.DoubleSide,transparent:true,depthWrite:false,
-  uniforms:{uTime:{value:0},uSky:{value:sky},uPhase:{value:0}},
+  uniforms:{uTime:{value:0},uSky:{value:sky},uPhase:{value:0},uPulse:{value:0}},
   vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
   fragmentShader:[
-   'varying vec2 vUv;uniform float uTime,uPhase;uniform sampler2D uSky;',
+   'varying vec2 vUv;uniform float uTime,uPhase,uPulse;uniform sampler2D uSky;',
    'void main(){vec2 p=vUv*2.-1.;float r=length(p);if(r>1.)discard;',
    'float a=atan(p.y,p.x),bend=.05/max(.05,r);',
    'vec2 uv=vec2(a*.159155+uPhase+.018*sin(uTime*.3),.5+asin(clamp(p.y,-1.,1.))*.3+bend*.08);',
-   'vec3 stars=texture2D(uSky,uv).rgb;float rim=exp(-pow((r-.89)/.035,2.));',
+   'vec3 stars=max(texture2D(uSky,uv).rgb*2.3,vec3(.008,.016,.038));',
+   'vec2 cell=floor(uv*vec2(420.,210.)),f=fract(uv*vec2(420.,210.))-.5;',
+   'float seed=fract(sin(dot(cell,vec2(127.1,311.7)))*43758.5453);',
+   'stars+=vec3(.58,.75,1.)*step(.988,seed)*exp(-dot(f,f)*180.);',
+   'float rim=exp(-pow((r-.89)/(.035+uPulse*.025),2.));',
    'float flow=.7+.3*sin(a*23.-uTime*1.8+r*36.);',
-   'gl_FragColor=vec4(stars*(1.+bend*.5)+vec3(.22,.57,1.)*rim*flow,.84*(1.-smoothstep(.97,1.,r)));}'
+   'gl_FragColor=vec4(stars*(1.+bend*.5)+vec3(.22,.57,1.)*rim*(flow+uPulse*1.2),.84*(1.-smoothstep(.97,1.,r)));',
+   '#include <tonemapping_fragment>',
+   '#include <colorspace_fragment>',
+   '}'
   ].join('\n')
  }));
  const foilMaterial=ownMaterial(new THREE.ShaderMaterial({side:THREE.DoubleSide,transparent:true,depthWrite:false,
@@ -144,7 +151,8 @@ export function createSandboxWeapons({THREE,parent,camera,getEntities=()=>[],get
   group.add(new THREE.Mesh(ownGeometry(new THREE.TorusGeometry(radius*1.044,.12,8,96)),glowMaterial));
   const q=quaternion?quaternion.clone().normalize():new THREE.Quaternion().setFromUnitVectors(axisZ,normal.clone().normalize());
   root.add(group);worldPose(group,position,q);
-  const p={pos:position.clone(),normal:axisZ.clone().applyQuaternion(q),radius,group,material,quaternion:q};portals.push(p);
+  const p={pos:position.clone(),normal:axisZ.clone().applyQuaternion(q),radius,group,material,quaternion:q,pulse:0};portals.push(p);
+  if(portals.length===2)for(let i=0;i<2;i++){const far=portals[1-i].normal;portals[i].material.uniforms.uPhase.value=.5+Math.atan2(far.z,far.x)/(Math.PI*2);}
   onEvent(portals.length===2?'虫洞已连通':'虫洞 A 已落位',portals.length===2?'物质与光粒可从另一端沿对应方向穿出，动能保持。':'再次点选空间，安放另一端。','info');return p;
  }
  function planMotion(object,start,end,dt){
@@ -177,6 +185,7 @@ export function createSandboxWeapons({THREE,parent,camera,getEntities=()=>[],get
   const c=plan.crossing;object.vel.copy(c.velocity);previous.copy(object.pos);object.prevPos?.copy(object.pos);
   if(object.history)object.history.length=0;
   object.portalTransits=(object.portalTransits||0)+1;transitCount++;
+  portals[c.i].pulse=portals[1-c.i].pulse=1;
   onTransit(object,{entry:portals[c.i],exit:portals[1-c.i],entryPosition:c.hit.clone(),exitPosition:c.exit.clone(),fraction:c.t,rotation:c.rotation.clone()});
   onEvent('虫洞穿越',(object.name||'光粒')+' 从 '+(c.i?'B':'A')+' 门穿出，速度模长保持。','slingshot');return true;
  }
@@ -343,7 +352,7 @@ export function createSandboxWeapons({THREE,parent,camera,getEntities=()=>[],get
   if(disposed||paused||framePaused||!Number.isFinite(dt)||dt<=0)return;
   elapsed+=dt;paths=new Map();
   const entities=[...new Set(getEntities())],targets=[...new Set([...entities,...remnants])];
-  for(const portal of portals)portal.material.uniforms.uTime.value=elapsed;
+  for(const portal of portals){portal.material.uniforms.uTime.value=elapsed;portal.pulse=Math.max(0,portal.pulse-dt*3);portal.material.uniforms.uPulse.value=portal.pulse;}
   // Call after main integration / applyVisualPoses. Remnants without prevPos
   // are reconstructed from vel*dt; provide prevPos for accelerated trajectories.
   for(const body of targets)if(live(body)){

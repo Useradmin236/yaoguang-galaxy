@@ -201,7 +201,7 @@ function updateDetails(){
  }
  if(isSingularity){
   $('title').textContent=SINGULARITY.name;$('subtitle').textContent=`${SINGULARITY.roman} / ${SINGULARITY.type}`;$('description').textContent=SINGULARITY.description;
-  $('facts').innerHTML=`<div><span>黑洞质量</span><strong>${SINGULARITY.massSolar.toFixed(1)} <small>M☉</small></strong><small>自旋 a* ${SINGULARITY.spin}</small></div><div><span>事件视界</span><strong>${SINGULARITY.schwarzschildKm.toFixed(1)} <small>km</small></strong><small>史瓦西半径</small></div><div><span>深空间距</span><strong>${SINGULARITY.au} <small>AU</small></strong><small>希尔界 ${SINGULARITY.hillAu} AU</small></div>`;
+  $('facts').innerHTML=`<div><span>黑洞质量</span><strong>${SINGULARITY.massSolar.toFixed(1)} <small>M☉</small></strong><small>自旋 a* ${SINGULARITY.spin}</small></div><div><span>事件视界</span><strong>${(SINGULARITY.schwarzschildKm*.5*(1+Math.sqrt(1-SINGULARITY.spin**2))).toFixed(1)} <small>km</small></strong><small>史瓦西尺度 ${SINGULARITY.schwarzschildKm.toFixed(1)} km</small></div><div><span>深空间距</span><strong>${SINGULARITY.au} <small>AU</small></strong><small>希尔界 ${SINGULARITY.hillAu} AU</small></div>`;
   $('planet-action').hidden=false;$('planet-action').replaceChildren();
   const pullBtn=document.createElement('button');pullBtn.type='button';pullBtn.className='primary-link';pullBtn.textContent='演练黑洞引力牵引 →';
   pullBtn.onclick=()=>{$('discovery-note').textContent='归墟切入希尔稳定界：母恒星瑶光被拽偏并拉出洛希瓣物质流，六颗行星实时脱离圆轨向黑洞偏转。';showCosmicEvent('gravity');};
@@ -303,7 +303,7 @@ applySettings();
 function createEffects(){
  const rand=seeded(2109),dust=[];
  for(let i=0;i<1100;i++){const a=rand()*Math.PI*2,r=52+rand()*3.2;dust.push(Math.cos(a)*r,(rand()-.5)*.6,Math.sin(a)*r);}
- const belt=new THREE.Points(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(dust,3)),new THREE.PointsMaterial({color:0x8aa6bd,size:.12,transparent:true,opacity:.28,depthWrite:false}));scene.add(belt);
+ const belt=new THREE.Points(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(dust,3)),new THREE.PointsMaterial({color:0x8094a2,size:.10,transparent:true,opacity:.18,depthWrite:false}));scene.add(belt);
  comet=new THREE.Group();
  const nucleus=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTexture(),color:0xb7e3ff,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending}));nucleus.scale.set(2.4,2.4,1);comet.add(nucleus);
  for(let tail=0;tail<2;tail++){
@@ -319,8 +319,8 @@ function createEffects(){
 function updateEffects(dt){
  if(!comet)return;
  corona.material.uniforms.uTime.value=state.time;if(!cosmicEvents?.overrideBodies&&!sandbox?.active)star.rotation.y=state.time*.004;corona.rotation.y=state.time*.003;
- const system=state.mode==='system',shown=systemFade>.01,belt=comet.userData.belt;
- belt.visible=shown;if(!intro?.active)belt.material.opacity=.28*systemFade;
+ const system=state.mode==='system',shown=systemFade>.01&&!sandbox?.active,belt=comet.userData.belt;
+ belt.visible=shown;if(!intro?.active)belt.material.opacity=.18*systemFade;
  if(settings.comets&&system&&dt&&effectTime>nextComet&&cometAge<0){cometAge=0;nextComet=effectTime+100;}
  if(cometAge>=0){cometAge+=dt;if(cometAge>36)cometAge=-1;}
  comet.visible=settings.comets&&shown&&cometAge>=0;

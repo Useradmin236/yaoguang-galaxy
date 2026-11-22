@@ -76,3 +76,13 @@ Stage 1–3 本地提交：ab52a08、29d4b21、ced9457。
 本次最终全量命令为设置 `PREVIEW_URL=http://127.0.0.1:43180`、`ITERATION_OUT=artifacts/iteration/release`、`ITERATION_SHOTS=27-wormhole-transit` 后运行 `npm test`；图片筛选不裁剪功能检查。既有33张最终截图只补拍变化的虫洞取景，避免无变化的重复截图。早期失败尝试不作为最终通过证据。
 
 当前接续点：全部明确项与Stage5验收完成，无待施工必做项。P2加餐和程序化音效属于可选项，本轮优先抛光基础与P0/P1。预览服务 `http://127.0.0.1:43180` 保留运行，交付前HTTP200；启动日志在 `artifacts/iteration/server.*.log`。README、DEVELOPMENT与施工总文件DoD已同步；只提交本地，未push，未写Codex全局记忆。
+
+本地阶段提交（基线 `60b1f92`，本表随后单独提交为交付记录）：
+
+| 阶段 | 提交 | 内容 |
+| --- | --- | --- |
+| Stage 1 | `ab52a08` | 母站减法、远空隐藏探索、沙盒模块地基 |
+| Stage 2 | `29d4b21` | 统一相对论黑洞、生态纹理与多恒星照明 |
+| Stage 3 | `ced9457` | 分层导演台、真实残骸与自引力重聚 |
+| Stage 4 | `e8e01fc` | 光粒、降维画卷、虫洞与文明微光 |
+| Stage 5 | `34422f9` | 四轮实机抛光、串行全量验收、服务修复与文档 |

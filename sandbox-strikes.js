@@ -1,32 +1,54 @@
 // Directed plasma penetration and delayed stellar failure for particle strikes.
 export function createStrikeController({THREE,parent=null,spawnDebris,spawnShockwave,detonate,onDisaster=()=>{},onEvent=()=>{},getConservation=()=>null}) {
  let clock=0;const pending=[],jets=[];
- const jetGeometry=parent?new THREE.CylinderGeometry(.035,.14,1,12,1,true):null;
+ const jetGeometry=parent?new THREE.CylinderGeometry(.04,.62,1,24,1,true):null;
+ const coreJetGeometry=parent?new THREE.CylinderGeometry(.015,.18,1,16,1,true):null;
  const upAxis=new THREE.Vector3(0,1,0);
- function clearJet(j){j.mesh.removeFromParent();j.mesh.material.dispose();}
+ function clearJet(j){j.mesh.removeFromParent();j.mesh.traverse(o=>{if(o.material)o.material.dispose();});}
  function strike(entity,{position,direction,energy=1}) {
   if(!entity.alive)return;
   onDisaster(entity,{reason:'光粒轰击',severity:1,instant:true});
   const solver=getConservation();if(solver)solver.injectEnergy(energy*12*Math.max(entity.mass,.01),entity);
-  entity.impactDir?.copy(direction);entity.flare=Math.max(entity.flare||0,2.2);
+  entity.impactDir?.copy(direction);entity.flare=Math.max(entity.flare||0,2.6);
   if(entity.kind==='bh') { onEvent('光粒被事件视界吞噬',entity.name+' 的吸积流骤然闪焰，蓝白光核消失在暗处。','info');return; }
   const point=position||entity.pos;
   const axis=direction.clone().normalize(),side=new THREE.Vector3().crossVectors(axis,new THREE.Vector3(0,1,0)).normalize();if(side.lengthSq()<.1)side.set(1,0,0);
   if(parent)for(const sign of [-1,1]){
-   const material=new THREE.ShaderMaterial({transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,
+   const group=new THREE.Group();
+   const outerMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,
     uniforms:{uAge:{value:0}},
     vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
     fragmentShader:`varying vec2 vUv;uniform float uAge;void main(){
-     float edge=pow(max(sin(vUv.x*3.14159),0.),1.5),fade=1.-smoothstep(.12,1.,vUv.y);
-     float stream=.72+.28*sin(vUv.y*39.-uAge*28.+sin(vUv.x*21.)*2.);
-     vec3 color=mix(vec3(1.,.82,.56),vec3(.30,.63,1.),smoothstep(0.,.6,vUv.y));
-     gl_FragColor=vec4(color,edge*fade*stream*.58*max(0.,1.-uAge/.65));
+     float axial=smoothstep(0.,.08,vUv.y)*pow(max(0.,1.-vUv.y),1.45);
+     float edge=pow(max(sin(vUv.x*3.14159),0.),1.25);
+     float spiral=.55+.45*sin(vUv.y*28.-uAge*34.+vUv.x*18.8495);
+     float wisps=.62+.38*sin(vUv.y*52.-uAge*48.-vUv.x*12.566);
+     vec3 hotCore=mix(vec3(1.,.94,.82),vec3(1.,.56,.18),smoothstep(0.,.38,vUv.y));
+     vec3 plasma=mix(hotCore,vec3(.32,.72,1.),smoothstep(.22,.82,vUv.y));
+     float life=max(0.,1.-uAge/.78);
+     gl_FragColor=vec4(plasma*(1.15+spiral*.35),edge*axial*spiral*wisps*.72*life);
      #include <tonemapping_fragment>
      #include <colorspace_fragment>
     }`});
-   const mesh=new THREE.Mesh(jetGeometry,material),out=axis.clone().multiplyScalar(sign),origin=entity.pos.clone().addScaledVector(out,entity.radius*.98);
-   mesh.quaternion.setFromUnitVectors(upAxis,out);mesh.position.copy(origin).addScaledVector(out,1);mesh.scale.y=2;parent.add(mesh);
-   jets.push({mesh,out,origin,age:0,energy});
+   const innerMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,
+    uniforms:{uAge:{value:0}},
+    vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    fragmentShader:`varying vec2 vUv;uniform float uAge;void main(){
+     float axial=smoothstep(0.,.05,vUv.y)*pow(max(0.,1.-vUv.y),1.8);
+     float pulse=.76+.24*sin(vUv.y*46.-uAge*56.);
+     vec3 color=mix(vec3(1.,1.,1.),vec3(.62,.88,1.),smoothstep(0.,.75,vUv.y));
+     gl_FragColor=vec4(color*1.45,axial*pulse*.92*max(0.,1.-uAge/.62));
+     #include <tonemapping_fragment>
+     #include <colorspace_fragment>
+    }`});
+   const outerMesh=new THREE.Mesh(jetGeometry,outerMat);
+   const innerMesh=new THREE.Mesh(coreJetGeometry,innerMat);
+   group.add(outerMesh,innerMesh);
+   const out=axis.clone().multiplyScalar(sign),origin=entity.pos.clone().addScaledVector(out,entity.radius*.94);
+   group.quaternion.setFromUnitVectors(upAxis,out);group.position.copy(origin).addScaledVector(out,1.2);
+   const widthScale=Math.max(1.2,entity.radius*.48);
+   group.scale.set(widthScale,2.4,widthScale);parent.add(group);
+   jets.push({mesh:group,outerMat,innerMat,out,origin,age:0,energy,widthScale});
    if(jets.length>24)clearJet(jets.shift());
   }
   const up=new THREE.Vector3().crossVectors(axis,side).normalize();
@@ -45,8 +67,8 @@ export function createStrikeController({THREE,parent=null,spawnDebris,spawnShock
   else {entity.lavaHeat=1;entity.temperature=Math.max(entity.temperature||280,2400);entity.tempHold=20;onEvent('白炽贯穿伤口',entity.name+' 的地壳留下熔融裂谷与高速喷出羽流。','impact');}
  }
  function update(dt){clock+=dt;for(let i=pending.length-1;i>=0;i--)if(pending[i].due<=clock){if(pending[i].entity.alive)detonate(pending[i].entity.id);pending.splice(i,1);}
-  for(let i=jets.length-1;i>=0;i--){const j=jets[i];j.age+=dt;if(j.age>.65){clearJet(j);jets.splice(i,1);continue;}const length=2+j.age*(24+j.energy*8);j.mesh.scale.y=length;j.mesh.position.copy(j.origin).addScaledVector(j.out,length*.5);j.mesh.material.uniforms.uAge.value=j.age;}
+  for(let i=jets.length-1;i>=0;i--){const j=jets[i];j.age+=dt;if(j.age>.78){clearJet(j);jets.splice(i,1);continue;}const length=2.4+j.age*(28+j.energy*10);const widen=j.widthScale*(1+j.age*1.1);j.mesh.scale.set(widen,length,widen);j.mesh.position.copy(j.origin).addScaledVector(j.out,length*.5);j.outerMat.uniforms.uAge.value=j.age;j.innerMat.uniforms.uAge.value=j.age;}
  }
  function reset(){pending.length=0;clock=0;jets.forEach(clearJet);jets.length=0;}
- return {strike,update,reset,dispose(){reset();jetGeometry?.dispose();},get pending(){return pending.length;}};
+ return {strike,update,reset,dispose(){reset();jetGeometry?.dispose();coreJetGeometry?.dispose();},get pending(){return pending.length;}};
 }

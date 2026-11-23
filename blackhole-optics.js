@@ -50,48 +50,58 @@ float bhTurbulence(vec3 p){
  return n;
 }
 vec3 bhEddies(vec3 p,float age,float rate){
- float a=age*rate+uSeed;
+ float r=length(p.xz);
+ // Spiral shear aligns plasma filaments along Keplerian flow without polar seams.
+ float a=age*rate+uSeed+1.95/max(r,.9);
  mat2 spin=mat2(cos(a),-sin(a),sin(a),cos(a));
- vec3 q=vec3(spin*p.xz*.97,p.y*3.8+uSeed*.17);
- float large=bhNoise(q*.76+vec3(0.,0.,age*.023));
+ vec3 q=vec3(spin*p.xz*1.08,p.y*4.2+uSeed*.17);
+ float large=bhNoise(q*.82+vec3(0.,0.,age*.025));
  vec3 warp=vec3(large,bhNoise(q.yzx+4.7),bhNoise(q.zxy+11.3))-.5;
- float eddies=bhTurbulence(q*2.25+warp*1.45);
- float dust=smoothstep(.47,.79,bhNoise(q*1.45+warp*2.0));
- return vec3(large,eddies,dust);
+ // Higher-contrast filamentary shear + dark dust lanes for cosmic scale.
+ float eddies=bhTurbulence(q*2.75+warp*1.85);
+ float fine=bhNoise(q*6.2+warp*2.4);
+ float filaments=mix(eddies,pow(clamp(fine,0.,1.),1.35),.34);
+ float dust=smoothstep(.44,.76,bhNoise(q*1.65+warp*2.15));
+ return vec3(large,filaments,dust);
 }
 // All images sample this same Cartesian, differentially rotating flow.
 // No radial sine stripes or polar-coordinate seam at +/- pi.
 vec4 bhPlasma(vec3 p,vec3 toObserver){
  float r=length(p.xz);
- float edge=smoothstep(1.30,1.65,r)*(1.-smoothstep(3.1,4.85,r));
+ float innerFade=smoothstep(1.26,1.62,r);
+ float outerFade=1.-smoothstep(3.15,4.95,r);
+ float edge=innerFade*outerFade;
  if(edge<.0005)return vec4(0.);
- float rate=.84/pow(max(r,1.3),1.5);
- // Turbulent eddies have finite lifetimes. Two staggered flows crossfade with
- // zero weight at each reset, avoiding both a time seam and indefinite shear
- // into the old implementation's thin, concentric-looking filaments.
+ float rate=.88/pow(max(r,1.28),1.5);
  float age=mod(uTime,24.),weight=pow(sin(age*.130899694),2.);
  vec3 flow=mix(bhEddies(p,mod(uTime+12.,24.),rate),bhEddies(p,age,rate),weight);
  float large=flow.x,eddies=flow.y,dust=flow.z;
- float curls=smoothstep(.44,.82,eddies+large*.22);
- float flicker=.82+.18*sin(uTime*(.43+large*.6)+eddies*12.);
- float hotSpot=pow(max(curls,0.),3.)*flicker;
- float density=edge*(.24+eddies*.85+hotSpot*.75)*(1.-dust*.66);
- float beta=.46*sqrt(1.45/max(r,1.45));
+ // Sharp, layered plasma wisps with inner ISCO ridge.
+ float iscoRidge=exp(-pow((r-1.68)/.36,2.))*.62;
+ float curls=smoothstep(.42,.80,eddies+large*.20);
+ float flicker=.84+.16*sin(uTime*(.45+large*.6)+eddies*14.);
+ float hotSpot=pow(max(curls,0.),2.6)*flicker;
+ float density=edge*(.18+eddies*.82+hotSpot*.85+iscoRidge*.55)*(1.-dust*.72);
+ float beta=.50*sqrt(1.45/max(r,1.45));
  vec3 tangent=vec3(-p.z,0.,p.x)/max(r,.001);
  float approach=dot(tangent,toObserver);
- float doppler=sqrt(1.-beta*beta)/max(1.-beta*approach,.3);
+ float doppler=sqrt(1.-beta*beta)/max(1.-beta*approach,.28);
  float gravity=sqrt(max(1.-.3849/max(length(p),.4),.02));
  float frequency=doppler*gravity;
- float heat=pow(1.45/max(r,1.45),.72)*(1.+hotSpot*.3+uFlare*.12);
- vec3 warm=mix(vec3(.48,.085,.022),vec3(1.,.53,.17),clamp(heat,0.,1.));
- vec3 hot=mix(warm,vec3(.78,.91,1.),.72*smoothstep(.94,1.34,frequency));
- hot=mix(hot,vec3(.95,.975,1.),hotSpot*.25);
- // A restrained look tint cannot erase the physical blue/white versus red shift.
- hot*=mix(vec3(1.),clamp(uPalette,vec3(.65),vec3(1.2)),.16);
- // Keep the approaching side brighter, but retain flow detail before bloom.
- float rawBeaming=clamp(pow(doppler,3.)*gravity,.16,3.4);
- float beaming=rawBeaming/(1.+rawBeaming*.35);
- return vec4(hot*beaming*(.66+heat*.54)*(1.+uFlare*.6),density);
+ float heat=pow(1.48/max(r,1.42),.78)*(1.+hotSpot*.34+iscoRidge*.35+uFlare*.14);
+ vec3 deepRed=vec3(.34,.048,.012);
+ vec3 amber=vec3(.98,.46,.12);
+ vec3 goldWhite=vec3(1.,.86,.64);
+ vec3 blueWhite=vec3(.82,.92,1.);
+ vec3 warm=mix(deepRed,amber,clamp(heat*.95,0.,1.));
+ warm=mix(warm,goldWhite,smoothstep(.65,1.25,heat));
+ vec3 hot=mix(warm,blueWhite,.68*smoothstep(.98,1.42,frequency));
+ hot=mix(hot,vec3(.97,.98,1.),hotSpot*.24);
+ hot*=mix(vec3(1.),clamp(uPalette,vec3(.65),vec3(1.2)),.14);
+ // Strong yet filmic relativistic beaming so approaching side blazes while receding side dims.
+ float rawBeaming=clamp(pow(doppler,3.2)*gravity,.11,3.9);
+ float beaming=rawBeaming/(1.+rawBeaming*.32);
+ return vec4(hot*beaming*(.68+heat*.56)*(1.+uFlare*.62),density);
 }
 `;
 
@@ -115,75 +125,81 @@ uniform sampler2D uBackground;
 ${FLOW_GLSL}
 void main(){
  float impact=length(vPlane);
- float pixel=max(fwidth(impact),.0001);
- float core=1.-smoothstep(.995-pixel,1.+pixel,impact);
- if(core>.999){gl_FragColor=vec4(0.,0.,0.,1.);return;}
  if(impact>5.45)discard;
- vec3 side=normalize(uRight*vPlane.x+uUp*vPlane.y);
+ float pixel=max(fwidth(impact),.0001);
+ vec2 dir2=impact>.0001?vPlane/impact:vec2(1.,0.);
+ vec3 side=normalize(uRight*dir2.x+uUp*dir2.y);
+ // Subtle Kerr-like D-shaped shadow asymmetry along the approaching tangent.
+ float approach=dot(vec3(-side.z,0.,side.x),uObserver);
+ float kerrShift=1.-.055*clamp(approach,-1.,1.);
  // u=1/r. Null-ray orbital equation u''+u=1.5*rs*u*u;
- // rs=.3849 makes the critical impact parameter (shadow radius) one.
- // Midpoint integration bends the SAME ray through the near and far disk.
- float b=max(impact,1.0005),u=1./24.;
+ // Rays with impact < 1 STILL march through the near foreground accretion disk
+ // before plunging into the event horizon, eliminating the artificial "black ball" look.
+ float b=max(impact*kerrShift,.02),u=1./24.;
  float velocity=sqrt(max(1./(b*b)-u*u+.3849*u*u*u,0.));
  float phi=asin(clamp(b/24.,0.,.95));
  float stepPhi=uAngularSpan/float(uSteps);
  vec3 prev=(uObserver*cos(phi)+side*sin(phi))/u;
  vec3 light=vec3(0.);
  float transmission=1.;
+ float captured=0.;
  for(int i=0;i<72;i++){
-  if(i>=uSteps||transmission<.018)break;
+  if(i>=uSteps||transmission<.015)break;
   float accel=-u+.57735*u*u;
   float midU=u+velocity*stepPhi*.5;
   float midV=velocity+accel*stepPhi*.5;
   u+=midV*stepPhi;
   velocity+=(-midU+.57735*midU*midU)*stepPhi;
   phi+=stepPhi;
-  if(u<1./26.||u>2.55)break;
+  if(u>2.45){captured=1.;break;}
+  if(u<1./26.)break;
   vec3 next=(uObserver*cos(phi)+side*sin(phi))/u;
   vec3 segment=next-prev;
   float distance=length(segment);
   float dy=segment.y;
   float closest=abs(dy)>.00001?clamp(-prev.y/dy,0.,1.):.5;
   vec3 p=mix(prev,next,closest);
-  float r=length(p.xz),height=.065+r*.038;
-  if(r>1.27&&r<4.9&&abs(p.y)<height*3.5){
+  float r=length(p.xz),height=.055+r*.034;
+  if(r>1.25&&r<4.95&&abs(p.y)<height*3.4){
    // Analytic vertical column prevents a thin flow falling between coarse steps.
    float column=exp(-pow(p.y/height,2.))*
-    min(distance,height*1.77245/max(abs(dy)/max(distance,.0001),.025));
+    min(distance,height*1.77245/max(abs(dy)/max(distance,.0001),.022));
    vec4 plasma=bhPlasma(p,normalize(-segment));
-   float absorption=1.-exp(-plasma.a*column*1.65);
+   float absorption=1.-exp(-plasma.a*column*1.85);
    light+=transmission*plasma.rgb*absorption;
    transmission*=1.-absorption;
   }
   prev=next;
  }
- float approach=dot(vec3(-side.z,0.,side.x),uObserver);
- float ringWidth=max(.006,pixel*.65);
- float photon=exp(-pow((impact-1.018)/ringWidth,2.));
- float ringVariation=.46+.40*smoothstep(-.8,.8,approach)+
-  .14*bhNoise(vec3(side*8.+uTime*.018));
- vec3 ringColor=mix(vec3(.95,.43,.12),vec3(.78,.92,1.),smoothstep(-.25,.5,approach));
- light+=ringColor*photon*ringVariation*(.48+uFlare*.22);
- float opacity=clamp(1.-transmission+photon*.38,0.,.985);
- opacity=mix(opacity,1.,core);
- light*=1.-core;
- // Map emission alone through Three's current output pipeline. The copied
- // framebuffer is already in that pipeline's output space, so do not map it twice.
- gl_FragColor=vec4(light/max(opacity,.001)*mix(.85,1.,uHdr),opacity);
+ // Shadow mask comes from real ray capture + smooth critical-curve fallback, never a hard sphere cutout.
+ float shadowEdge=1.-smoothstep(.94-pixel*2.,1.04+pixel*2.,b);
+ float shadow=max(captured,shadowEdge);
+ // Soft, organic relativistic photon glow blended into the inner accretion plasma (no hard geometric outline).
+ float ringWidth=max(.032,pixel*2.2);
+ float photonPrimary=exp(-pow((b-1.028)/ringWidth,2.));
+ float photonHalo=exp(-pow((b-1.08)/(ringWidth*3.6),2.))*.34;
+ float ringNoise=.68+.32*bhNoise(vec3(side*7.5+uTime*.024));
+ float ringDoppler=.14+.86*smoothstep(-.65,.85,approach);
+ vec3 ringColor=mix(vec3(.78,.28,.06),vec3(.84,.93,1.),smoothstep(-.1,.65,approach));
+ float ringEnergy=(photonPrimary*.26+photonHalo*.45)*ringDoppler*ringNoise*(1.+uFlare*.35);
+ light+=transmission*ringColor*ringEnergy;
+ float diskAlpha=1.-transmission;
+ float opacity=clamp(max(shadow,diskAlpha+transmission*ringEnergy*.38),0.,1.);
+ // Map emission alone through Three's current output pipeline.
+ gl_FragColor=vec4(light/max(opacity,.001)*mix(.86,1.,uHdr),opacity);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
  if(uBackgroundReady>.5){
   vec2 screenDelta=gl_FragCoord.xy-uScreenCenter;
   float screenR=length(screenDelta)/max(uScreenRadius,1.);
-  float lens=smoothstep(1.04,1.25,screenR)*(1.-smoothstep(2.5,3.45,screenR));
-  float bend=.095*exp(-pow((screenR-1.55)/.78,2.));
+  float lens=smoothstep(1.02,1.26,screenR)*(1.-smoothstep(2.55,3.55,screenR));
+  float bend=.115*exp(-pow((screenR-1.50)/.76,2.));
   vec2 displaced=gl_FragCoord.xy-screenDelta/max(length(screenDelta),.001)*
    uScreenRadius*bend*uBackgroundGain;
   vec2 uv=(displaced-uCaptureRect.xy)/uCaptureRect.zw;
   vec2 margin=min(uv,1.-uv);
-  // Both sampling and its contribution fade before a cropped texture boundary.
   float safe=smoothstep(0.,.06,min(margin.x,margin.y));
-  lens*=safe*uBackgroundGain*(1.-core);
+  lens*=safe*uBackgroundGain*(1.-shadow);
   vec2 inset=.5/uCaptureRect.zw;
   vec3 background=texture2D(uBackground,clamp(uv,inset,1.-inset)).rgb;
   float backgroundAlpha=(1.-opacity)*lens;
@@ -214,9 +230,9 @@ export function createBlackHoleOptics({
  const tiltGroup = new THREE.Group();
  tiltGroup.rotation.set(tilt, 0, roll);
  root.add(tiltGroup);
- const surface = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32),
-  new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false }));
- surface.name = 'Absolute dark event horizon';
+ const surface = new THREE.Mesh(new THREE.SphereGeometry(.85, 24, 16),
+  new THREE.MeshBasicMaterial({ visible: false }));
+ surface.name = 'Event horizon raycast core';
  const pickProxy = new THREE.Mesh(new THREE.SphereGeometry(2.4, 20, 12),
   new THREE.MeshBasicMaterial({ visible: false }));
  pickProxy.name = 'Black-hole selection proxy';

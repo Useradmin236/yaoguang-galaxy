@@ -38,10 +38,10 @@ function copyState(value,seen=new Map()){
  return out;
 }
 
-export function createSandboxWeapons({THREE,parent,camera,getEntities=()=>[],getVisuals=()=>[],onStrike=()=>{},onFlatten=()=>{},capture=()=>null,restore=()=>{},onEvent=()=>{},onTransit=()=>{},skyTexture=null}={}){
+export function createSandboxWeapons({THREE,parent,camera,getEntities=()=>[],getVisuals=()=>[],onStrike=()=>{},onFlatten=()=>{},capture=()=>null,restore=()=>{},onEvent=()=>{},onTransit=()=>{},onWhiteHolePulse=()=>{},skyTexture=null}={}){
  if(!THREE||!parent)throw new TypeError('THREE and parent are required');
  const root=new THREE.Group();root.name='Cosmic toys';parent.add(root);
- const particles=[],portals=[],foils=[],prints=[];
+ const particles=[],portals=[],foils=[],prints=[],whiteHoles=[];
  const ownedGeometry=new Set(),ownedMaterial=new Set(),visibility=new Map(),entityUndo=new Map();
  let elapsed=0,serial=0,restorePoint=null,hasCheckpoint=false,paused=false,disposed=false,paths=new Map(),transitCount=0;
  const axisZ=new THREE.Vector3(0,0,1),flip=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI);
@@ -56,20 +56,45 @@ export function createSandboxWeapons({THREE,parent,camera,getEntities=()=>[],get
  }
  const sky=skyTexture||makeSky();
  const portalShader=ownMaterial(new THREE.ShaderMaterial({side:THREE.DoubleSide,transparent:true,depthWrite:false,
-  uniforms:{uTime:{value:0},uSky:{value:sky},uPhase:{value:0},uPulse:{value:0}},
+  uniforms:{uTime:{value:0},uSky:{value:sky},uPhase:{value:0},uPulse:{value:0},uAccent:{value:new THREE.Vector3(.38,.76,1.)}},
   vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
   fragmentShader:[
-   'varying vec2 vUv;uniform float uTime,uPhase,uPulse;uniform sampler2D uSky;',
+   'varying vec2 vUv;uniform float uTime,uPhase,uPulse;uniform vec3 uAccent;uniform sampler2D uSky;',
    'void main(){vec2 p=vUv*2.-1.;float r=length(p);if(r>1.)discard;',
-   'float a=atan(p.y,p.x),bend=.05/max(.05,r);',
-   'vec2 uv=vec2(a*.159155+uPhase+.018*sin(uTime*.3),.5+asin(clamp(p.y,-1.,1.))*.3+bend*.08);',
-   'vec3 stars=max(texture2D(uSky,uv).rgb*2.3,vec3(.008,.016,.038));',
-   'vec2 cell=floor(uv*vec2(420.,210.)),f=fract(uv*vec2(420.,210.))-.5;',
+   'float a=atan(p.y,p.x);',
+   'float throat=smoothstep(1.,.58,r);',
+   'float swirl=a+1.45/(r+.22)-uTime*1.35;',
+   'float bend=.09/max(.08,r);',
+   'vec2 uv=vec2(swirl*.159155+uPhase,.5+asin(clamp(p.y*.85,-1.,1.))*.34+bend*.11);',
+   'vec3 stars=max(texture2D(uSky,uv).rgb*2.8,vec3(.012,.024,.055));',
+   'vec2 cell=floor(uv*vec2(380.,190.)),f=fract(uv*vec2(380.,190.))-.5;',
    'float seed=fract(sin(dot(cell,vec2(127.1,311.7)))*43758.5453);',
-   'stars+=vec3(.58,.75,1.)*step(.988,seed)*exp(-dot(f,f)*180.);',
-   'float rim=exp(-pow((r-.89)/(.035+uPulse*.025),2.));',
-   'float flow=.7+.3*sin(a*23.-uTime*1.8+r*36.);',
-   'gl_FragColor=vec4(stars*(1.+bend*.5)+vec3(.22,.57,1.)*rim*(flow+uPulse*1.2),.84*(1.-smoothstep(.97,1.,r)));',
+   'stars+=vec3(.74,.88,1.)*step(.984,seed)*exp(-dot(f,f)*160.);',
+   'float ring1=exp(-pow((r-.78)/(.042+uPulse*.025),2.));',
+   'float ring2=exp(-pow((r-.87)/.085,2.))*.32;',
+   'float filaments=.62+.38*sin(a*14.-uTime*2.8+r*24.)*cos(a*7.+uTime*1.7);',
+   'vec3 halo=mix(uAccent,vec3(.88,.95,1.),ring1*.38)*(ring1*.58+ring2*.42)*(filaments+uPulse*.85);',
+   'float alpha=clamp(throat*.90+ring1*.78+ring2*.42,0.,1.)*(1.-smoothstep(.92,1.,r));',
+   'gl_FragColor=vec4(stars*throat*(1.05+bend*.55)+halo,alpha);',
+   '#include <tonemapping_fragment>',
+   '#include <colorspace_fragment>',
+   '}'
+  ].join('\n')
+ }));
+ const whiteHoleShader=ownMaterial(new THREE.ShaderMaterial({side:THREE.DoubleSide,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+  uniforms:{uTime:{value:0}},
+  vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader:[
+   'varying vec2 vUv;uniform float uTime;',
+   'void main(){vec2 p=vUv*2.-1.;float r=length(p);if(r>1.)discard;',
+   'float a=atan(p.y,p.x);',
+   'float core=exp(-r*r*9.5);',
+   'float wave1=exp(-pow(fract(r*2.4-uTime*.85)-.5,2.)*34.)*(1.-r);',
+   'float rays=.68+.32*sin(a*12.-uTime*3.6+r*14.)*cos(a*6.+uTime*2.2);',
+   'float halo=pow(max(0.,1.-r),2.2)*rays;',
+   'vec3 col=mix(vec3(.42,.78,1.),vec3(1.,.98,.94),clamp(core*1.4+wave1*.5,0.,1.));',
+   'float alpha=clamp(core*1.15+halo*.78+wave1*.48,0.,1.)*(1.-smoothstep(.88,1.,r));',
+   'gl_FragColor=vec4(col*(1.15+core*.85),alpha);',
    '#include <tonemapping_fragment>',
    '#include <colorspace_fragment>',
    '}'
@@ -83,15 +108,19 @@ export function createSandboxWeapons({THREE,parent,camera,getEntities=()=>[],get
    'float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}',
    'float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+1.),f.x),f.y);}',
    'void main(){float r=length(vLocal),edge=uRadius-r,aa=max(fwidth(r),.002);if(edge < -aa*2.)discard;',
-   'vec2 p=vLocal*.19,warp=vec2(noise(p+uTime*.035),noise(p.yx-uTime*.026));',
-   'float field=noise(p+warp*2.8),grain=noise(p*3.1+warp);',
-   'float silk=pow(.5+.5*sin((field*.75+grain*.25)*51.-uTime*.3),12.);',
-   'vec2 grid=abs(fract(vLocal*.32-.5)-.5)/max(fwidth(vLocal*.32),vec2(.001));float lines=1.-min(1.,min(grid.x,grid.y));',
-   'float width=min(.48,.025+uRadius*.009),front=exp(-pow(edge/max(width,aa),2.));',
-   'float fringe=exp(-pow((edge-width*2.4)/max(width*.55,aa),2.));',
-   'float ripple=.72+.28*sin(atan(vLocal.y,vLocal.x)*39.+field*13.-uTime*.6);',
-   'vec3 ink=vec3(.10,.32,.55)*(.022+lines*.032+silk*.06);vec3 silver=mix(vec3(.32,.66,1.),vec3(.84,.94,1.),grain);',
-   'gl_FragColor=vec4(ink+silver*(front*ripple+fringe*.22),uGain*(.022+lines*.022+silk*.045+front*.62+fringe*.14)*smoothstep(-aa,aa,edge));}'
+   'vec2 p=vLocal*.18,warp=vec2(noise(p+uTime*.045),noise(p.yx-uTime*.034));',
+   'float field=noise(p+warp*3.1),grain=noise(p*3.4+warp);',
+   'float silk=pow(.5+.5*sin((field*.72+grain*.28)*46.-uTime*.45),8.);',
+   'vec2 grid=abs(fract(vLocal*.28-.5)-.5)/max(fwidth(vLocal*.28),vec2(.001));float lines=1.-min(1.,min(grid.x,grid.y));',
+   'float rings=pow(.5+.5*cos(r*1.8-uTime*.8),14.)*.45;',
+   'float width=min(.65,.04+uRadius*.014),front=exp(-pow(edge/max(width,aa),2.));',
+   'float fringe=exp(-pow((edge-width*2.2)/max(width*.7,aa),2.));',
+   'float ripple=.75+.25*sin(atan(vLocal.y,vLocal.x)*32.+field*15.-uTime*.9);',
+   'vec3 canvasCol=mix(vec3(.08,.24,.48),vec3(.22,.56,.88),silk*.65+rings*.5);',
+   'vec3 ink=canvasCol*(.11+lines*.14+silk*.22+rings*.16);',
+   'vec3 silver=mix(vec3(.45,.82,1.),vec3(.96,.99,1.),clamp(front*.8+grain*.4,0.,1.));',
+   'float alpha=uGain*(.12+lines*.10+silk*.16+rings*.12+front*.88+fringe*.32)*smoothstep(-aa,aa,edge);',
+   'gl_FragColor=vec4(ink+silver*(front*ripple*1.35+fringe*.42),clamp(alpha,0.,.96));}'
   ].join('\n')
  }));
 
@@ -103,7 +132,7 @@ export function createSandboxWeapons({THREE,parent,camera,getEntities=()=>[],get
   tree.traverse(o=>{
    releaseGeometry(o.geometry);
    for(const m of Array.isArray(o.material)?o.material:[o.material])
-    if(m!==rayMaterial&&m!==glowMaterial&&m!==portalShader&&m!==foilMaterial)releaseMaterial(m);
+    if(m!==rayMaterial&&m!==glowMaterial&&m!==portalShader&&m!==foilMaterial&&m!==whiteHoleShader)releaseMaterial(m);
   });
  }
  function privateMaterial(source){
@@ -145,15 +174,30 @@ export function createSandboxWeapons({THREE,parent,camera,getEntities=()=>[],get
  function placePortal(position,normal=new THREE.Vector3(1,0,0),{radius=5,quaternion=null}={}){
   assertOpen();if(normal.lengthSq()<EPS||!(radius>0))throw new RangeError('Portal normal/radius must be nonzero');
   if(portals.length>=2){for(const p of portals)removeTree(p.group);portals.length=0;}
+  const isB=portals.length===1;
   const group=new THREE.Group(),material=privateMaterial(portalShader);material.uniforms.uPhase.value=portals.length*.47;
-  group.add(new THREE.Mesh(ownGeometry(new THREE.CircleGeometry(radius,80)),material));
-  group.add(new THREE.Mesh(ownGeometry(new THREE.TorusGeometry(radius,.075,10,100)),ownMaterial(new THREE.MeshBasicMaterial({color:portals.length?0xffc992:0x72caff}))));
-  group.add(new THREE.Mesh(ownGeometry(new THREE.TorusGeometry(radius*1.044,.12,8,96)),glowMaterial));
+  material.uniforms.uAccent.value.set(isB?1.0:0.35,isB?0.74:0.78,isB?0.42:1.0);
+  group.add(new THREE.Mesh(ownGeometry(new THREE.CircleGeometry(radius*1.28,88)),material));
   const q=quaternion?quaternion.clone().normalize():new THREE.Quaternion().setFromUnitVectors(axisZ,normal.clone().normalize());
   root.add(group);worldPose(group,position,q);
   const p={pos:position.clone(),normal:axisZ.clone().applyQuaternion(q),radius,group,material,quaternion:q,pulse:0};portals.push(p);
   if(portals.length===2)for(let i=0;i<2;i++){const far=portals[1-i].normal;portals[i].material.uniforms.uPhase.value=.5+Math.atan2(far.z,far.x)/(Math.PI*2);}
   onEvent(portals.length===2?'虫洞已连通':'虫洞 A 已落位',portals.length===2?'物质与光粒可从另一端沿对应方向穿出，动能保持。':'再次点选空间，安放另一端。','info');return p;
+ }
+ function placeWhiteHole(position,{radius=4.6,strength=420}={}){
+  assertOpen();
+  if(whiteHoles.length>=3)removeTree(whiteHoles.shift().group);
+  const group=new THREE.Group();group.name='White hole fountain';
+  const mat=privateMaterial(whiteHoleShader);
+  const planeA=new THREE.Mesh(ownGeometry(new THREE.PlaneGeometry(radius*3.4,radius*3.4)),mat);
+  const planeB=new THREE.Mesh(ownGeometry(new THREE.PlaneGeometry(radius*3.4,radius*3.4)),mat);
+  planeB.rotation.x=Math.PI*.5;
+  group.add(planeA,planeB);
+  root.add(group);worldPose(group,position);
+  const wh={id:++serial,pos:position.clone(),radius,strength,group,material:mat,age:0,emitClock:0};
+  whiteHoles.push(wh);
+  onEvent('白洞喷泉开启','斥力奇点已注入深空，持续向外喷涌蓝白物质流并推开周围天体。','slingshot');
+  return wh;
  }
  function planMotion(object,start,end,dt){
   const direct={start:start.clone(),end:end.clone(),t0:0,t1:1,velocity:object.vel.clone()};
@@ -334,13 +378,16 @@ export function createSandboxWeapons({THREE,parent,camera,getEntities=()=>[],get
  function clearDimensions(){for(const f of foils)removeTree(f.mesh);for(const p of prints)removeTree(p.group);foils.length=0;prints.length=0;undoLocal();}
  function restoreDimensions(){
   if(disposed)return false;
-  const had=hasCheckpoint,checkpoint=restorePoint;restorePoint=null;hasCheckpoint=false;clearDimensions();
-  if(had&&checkpoint!==null&&checkpoint!==undefined)restore(copyState(checkpoint));
-  if(had)onEvent('时空复原','维度画卷收起，恢复投放前的物质与运动状态。','reset');return had;
+  const had=hasCheckpoint||portals.length>0||whiteHoles.length>0,checkpoint=restorePoint;restorePoint=null;hasCheckpoint=false;clearDimensions();
+  for(const p of portals)removeTree(p.group);portals.length=0;
+  for(const w of whiteHoles)removeTree(w.group);whiteHoles.length=0;
+  if(checkpoint!==null&&checkpoint!==undefined)restore(copyState(checkpoint));
+  if(had)onEvent('时空复原','维度画卷、虫洞与白洞已收起，恢复三维时空状态。','reset');return had;
  }
  function reset(){
   for(const p of particles)removeTree(p.mesh);particles.length=0;
   for(const p of portals)removeTree(p.group);portals.length=0;
+  for(const w of whiteHoles)removeTree(w.group);whiteHoles.length=0;
   clearDimensions();restorePoint=null;hasCheckpoint=false;elapsed=0;paths.clear();transitCount=0;
  }
  function dispose(){
@@ -353,6 +400,19 @@ export function createSandboxWeapons({THREE,parent,camera,getEntities=()=>[],get
   elapsed+=dt;paths=new Map();
   const entities=[...new Set(getEntities())],targets=[...new Set([...entities,...remnants])];
   for(const portal of portals){portal.material.uniforms.uTime.value=elapsed;portal.pulse=Math.max(0,portal.pulse-dt*3);portal.material.uniforms.uPulse.value=portal.pulse;}
+  for(const wh of whiteHoles){
+   wh.age+=dt;wh.emitClock+=dt;wh.material.uniforms.uTime.value=elapsed;
+   if(camera&&wh.group.children[0])wh.group.children[0].quaternion.copy(camera.quaternion);
+   for(const body of targets){
+    if(!live(body)||body.pinned)continue;
+    const dx=body.pos.x-wh.pos.x,dy=body.pos.y-wh.pos.y,dz=body.pos.z-wh.pos.z;
+    const d2=dx*dx+dy*dy+dz*dz+18;
+    if(d2>180*180)continue;
+    const invD=1/Math.sqrt(d2),acc=wh.strength/d2;
+    body.vel.x+=dx*invD*acc*dt;body.vel.y+=dy*invD*acc*dt;body.vel.z+=dz*invD*acc*dt;
+   }
+   if(wh.emitClock>=0.08){wh.emitClock=0;onWhiteHolePulse(wh.pos,wh.radius);}
+  }
   // Call after main integration / applyVisualPoses. Remnants without prevPos
   // are reconstructed from vel*dt; provide prevPos for accelerated trajectories.
   for(const body of targets)if(live(body)){
@@ -398,9 +458,9 @@ export function createSandboxWeapons({THREE,parent,camera,getEntities=()=>[],get
    else {finishPrint(p);p.complete=true;p.entity.dimensionState='flat';onFlatten(p.entity);onEvent('二维星图留存',(p.entity.name||'尘埃')+' 已嵌入平面画卷，可一键时空复原。','info');}
   }
  }
- function stats(){return {particles:particles.length,portals:portals.length,portalTransits:transitCount,
+ function stats(){return {particles:particles.length,portals:portals.length,whiteHoles:whiteHoles.length,portalTransits:transitCount,
   foils:foils.map(f=>({id:f.id,age:f.age,radius:f.radius,pos:f.pos.toArray(),normal:f.normal.toArray(),armed:f.age>=f.sealedDuration})),
   flattening:prints.filter(p=>!p.complete).length,flatPrints:prints.filter(p=>p.complete).length,paused,disposed};}
  function setPaused(value=true){paused=!!value;return paused;}
- return {root,particles,portals,foils,prints,launchParticle,placePortal,placeFoil,restoreDimensions,update,reset,stats,portalCrossing,setPaused,isFoilThreatened,dispose};
+ return {root,particles,portals,whiteHoles,foils,prints,launchParticle,placePortal,placeWhiteHole,placeFoil,restoreDimensions,update,reset,stats,portalCrossing,setPaused,isFoilThreatened,dispose};
 }

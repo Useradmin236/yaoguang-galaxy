@@ -297,6 +297,7 @@ function enterSandbox(){
  sandbox.enter(state.time);
 }
 $('enter-sandbox').onclick=()=>enterSandbox();
+if($('quick-sandbox'))$('quick-sandbox').onclick=()=>enterSandbox();
 $('sky-event-stop').onclick=()=>{skyEvents?.stop();cosmicEvents?.stop();};
 applySettings();
 

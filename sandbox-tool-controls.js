@@ -1,12 +1,12 @@
 // Pointer aiming and spatial previews for the shared toy framework.
-export function createWeaponControls({THREE,parent,camera,canvas,pickEntity,rayToPlane,launchParticle,placeFoil,placePortal,getTilt=()=>0,onLaunch=()=>{}}) {
+export function createWeaponControls({THREE,parent,camera,canvas,pickEntity,rayToPlane,launchParticle,placeFoil,placePortal,placeWhiteHole=()=>{},getTilt=()=>0,onLaunch=()=>{}}) {
  const preview=new THREE.Group();parent.add(preview);preview.visible=false;
  const ring=new THREE.Mesh(new THREE.RingGeometry(.94,1,64),new THREE.MeshBasicMaterial({color:0x88cfff,transparent:true,opacity:.65,side:THREE.DoubleSide,depthWrite:false}));preview.add(ring);
  const lineGeometry=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]);
  const line=new THREE.Line(lineGeometry,new THREE.LineDashedMaterial({color:0xa9dfff,dashSize:1,gapSize:.5,transparent:true,opacity:.48,depthWrite:false}));parent.add(line);line.visible=false;
  const hud=document.createElement('div');hud.id='sb-weapon-aim';hud.className='sb-weapon-aim';hud.hidden=true;hud.setAttribute('aria-live','polite');document.body.append(hud);
  let tool=null,down=null;const target=new THREE.Vector3(),origin=new THREE.Vector3();let lastX=0,lastY=0;
- const names={particle:'光粒 · 点射 / 按住蓄力',foil:'二向箔 · 点击投放',wormhole:'虫洞 · 依次安放两端'};
+ const names={particle:'光粒 · 点射 / 按住蓄力',foil:'二向箔 · 点击投放',wormhole:'虫洞 · 依次安放两端',whitehole:'白洞喷泉 · 点击投放斥力奇点'};
  function aim(x,y){
   lastX=x;lastY=y;
   const entity=pickEntity(x,y);
@@ -16,7 +16,7 @@ export function createWeaponControls({THREE,parent,camera,canvas,pickEntity,rayT
   preview.position.copy(target);
   const tilt=tool==='foil'?getTilt():0;
   ring.rotation.set(-Math.PI/2+THREE.MathUtils.degToRad(tilt),0,0);
-  const radius=tool==='wormhole'?5:tool==='foil'?6:Math.max(entity?.radius||1,1.2);
+  const radius=tool==='wormhole'?5:tool==='foil'?6:tool==='whitehole'?4.2:Math.max(entity?.radius||1,1.2);
   ring.scale.setScalar(radius);preview.visible=!!tool;
   line.visible=tool==='particle';
   if(line.visible){const a=lineGeometry.attributes.position;a.setXYZ(0,origin.x,origin.y,origin.z);a.setXYZ(1,target.x,target.y,target.z);a.needsUpdate=true;line.computeLineDistances();}
@@ -37,6 +37,7 @@ export function createWeaponControls({THREE,parent,camera,canvas,pickEntity,rayT
   aim(e.clientX,e.clientY);
   if(tool==='particle'){const energy=1+Math.min(3,(performance.now()-down.time)/650);launchParticle(origin.clone(),target.clone(),{energy});onLaunch();}
   else if(tool==='foil')placeFoil(target.clone(),{tilt:getTilt()});
+  else if(tool==='whitehole')placeWhiteHole(target.clone());
   else placePortal(target.clone(),camera.position.clone().sub(target).normalize());
   down=null;try{canvas.releasePointerCapture(e.pointerId);}catch{}return true;
  }

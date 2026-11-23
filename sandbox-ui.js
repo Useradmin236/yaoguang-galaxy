@@ -1,6 +1,25 @@
 // Observatory-independent director panels. Runtime wiring stays in the controller.
 import { SPAWN_CATALOG } from './sandbox-bodies.js';
 import { SANDBOX_SCENARIOS, SANDBOX_PHENOMENA, SANDBOX_EGGS } from './sandbox-scenarios.js';
+import { getWorldEcology } from './world-ecologies.js';
+
+function spawnCategory(c) {
+ if (c.kind === 'star' || c.kind === 'white-dwarf' || c.kind === 'neutron' || c.kind === 'bh' || c.id === 'brown-dwarf') return 'stellar';
+ if (c.kind === 'moon' || c.kind === 'comet' || c.kind === 'probe') return 'minor';
+ if (c.isGasOrIce) return 'gas';
+ return 'rocky';
+}
+
+function spawnThumbStyle(c) {
+ const eco = c.ecology ? getWorldEcology(c.ecology) : null;
+ if (eco?.albedo) return `background-image:radial-gradient(circle at 30% 28%,rgba(255,255,255,.32),transparent 58%),url('./vendor/textures/${eco.albedo}')`;
+ if (c.kind === 'bh') return 'background:radial-gradient(circle at 50% 50%,#000 38%,#ffaa55 55%,#7cb8ff 72%,transparent 92%)';
+ if (c.kind === 'star' && c.variant === 'red') return 'background:radial-gradient(circle at 36% 34%,#fff0d6,#ff7a3d 58%,#8c240c)';
+ if (c.kind === 'star') return 'background:radial-gradient(circle at 36% 34%,#ffffff,#96d2ff 56%,#2f62a8)';
+ if (c.kind === 'white-dwarf' || c.kind === 'neutron') return 'background:radial-gradient(circle at 38% 36%,#ffffff,#9ad8ff 52%,#2a4d82)';
+ if (c.kind === 'probe') return 'background:radial-gradient(circle at 35% 35%,#d8fff4,#42bfa8 62%,#163f4a)';
+ return `background:radial-gradient(circle at 32% 28%,#fff6,${c.color} 55%,#0b1424)`;
+}
 
 // Keep the original panel layout while the controller owns the new mechanics.
 export function closeDockPanels(dock) {
@@ -72,6 +91,7 @@ export function createInspector() {
    <span id="sb-insp-orbit-pill" class="sb-insp-pill">近圆轨道</span>
    <button id="sb-insp-close" type="button" class="sb-insp-close" aria-label="关闭面板">×</button>
   </div>
+  <div class="sb-insp-scroll">
   <div class="sb-insp-metrics">
    <div><span>公转速率</span><strong id="sb-insp-spd">0 km/s</strong></div>
    <div><span>表面逃逸速度</span><strong id="sb-insp-vesc">0 km/s</strong></div>
@@ -167,6 +187,7 @@ export function createInspector() {
    <button id="sb-insp-nobreakup" type="button" class="sb-insp-lock" aria-pressed="false" title="开启后免疫自转解体、洛希撕裂、撞击粉碎与强制坍缩">🔒 不解体</button>
    <button id="sb-insp-pin" type="button" class="sb-insp-lock" aria-pressed="false" title="钉死在空间坐标不动，专作引力桩或弹弓支点">📌 空间锚定</button>
   </div>
+  </div>
   <div class="sb-insp-actions">
    <button id="sb-insp-follow" type="button" class="sb-insp-btn">◎ 追踪</button>
    <button id="sb-insp-ring" type="button" class="sb-insp-btn" title="为该天体生成或加强持久碎屑星环">◎ 造星环</button>
@@ -185,7 +206,7 @@ export function createDock(config) {
  dock.setAttribute('aria-label', '宇宙沙盒操控台');
  dock.hidden = true;
  const spawnChipsHtml = SPAWN_CATALOG.map(c =>
-  `<button type="button" class="sb-spawn-chip" data-spawn="${c.id}" aria-pressed="${c.id === config.spawnType}" title="${c.hint}"><span class="sb-sp-ico" style="color:${c.color}">${c.icon}</span><span>${c.short}</span></button>`
+  `<button type="button" class="sb-spawn-chip" data-spawn="${c.id}" data-cat="${spawnCategory(c)}" aria-pressed="${c.id === config.spawnType}" title="${c.hint}"><span class="sb-sp-thumb" style="${spawnThumbStyle(c)}" aria-hidden="true"></span><span class="sb-sp-name">${c.short}</span></button>`
  ).join('');
  const scenarioChipsHtml = SANDBOX_SCENARIOS.map(sc =>
   `<button type="button" class="sb-scen-chip" data-scenario="${sc.id}" aria-pressed="${sc.id === config.scenario}" title="${sc.summary}"><span class="sb-sc-ico">${sc.icon}</span><span>${sc.name}</span><em>${sc.badge}</em></button>`
@@ -195,16 +216,17 @@ export function createDock(config) {
  ).join('');
 
  dock.innerHTML = `
-  <div id="sb-toys-bar" class="sb-scenario-bar" hidden>
-   <div class="sb-scen-row">
+  <div id="sb-toys-bar" class="sb-scenario-bar sb-toys-drawer" hidden>
+   <div class="sb-scen-row sb-toys-row">
     <span class="sb-drawer-label">宇宙兵器</span>
-    <div class="sb-phen-list" role="group" aria-label="选择宇宙兵器">
-     <button type="button" class="sb-phen-btn" data-weapon="particle" aria-pressed="false" title="4 · 光粒点射，按住蓄力，松开发射">↗ 光粒</button>
-     <button type="button" class="sb-phen-btn" data-weapon="foil" aria-pressed="false" title="5 · 投放二向箔，渐进展开二维画卷">◇ 二向箔</button>
-     <button type="button" class="sb-phen-btn" data-weapon="wormhole" aria-pressed="false" title="依次安放 A 门和 B 门，物质与光粒可以穿越">∞ 成对虫洞</button>
-     <button id="sb-restore-dimensions" type="button" class="sb-phen-btn" title="复原二向箔展开前的三维时空">↺ 时空复原</button>
+    <div class="sb-phen-list sb-toys-grid" role="group" aria-label="选择宇宙兵器">
+     <button type="button" class="sb-phen-btn sb-toy-card" data-weapon="particle" aria-pressed="false" title="4 · 光粒点射，按住蓄力，松开发射"><span class="sb-toy-ico">⚡</span><span class="sb-toy-copy"><strong>近光速光粒</strong><small>点射 / 蓄力击穿恒星</small></span></button>
+     <button type="button" class="sb-phen-btn sb-toy-card" data-weapon="foil" aria-pressed="false" title="5 · 投放二向箔，渐进展开二维画卷"><span class="sb-toy-ico">❖</span><span class="sb-toy-copy"><strong>二向箔</strong><small>降维展平三维星图</small></span></button>
+     <button type="button" class="sb-phen-btn sb-toy-card" data-weapon="wormhole" aria-pressed="false" title="依次安放 A 门和 B 门，物质与光粒可以穿越"><span class="sb-toy-ico">∞</span><span class="sb-toy-copy"><strong>成对虫洞</strong><small>物质与光粒空间折跃</small></span></button>
+     <button type="button" class="sb-phen-btn sb-toy-card" data-weapon="whitehole" aria-pressed="false" title="投放炽热白洞喷泉，强力斥力推开周围天体并喷涌物质流"><span class="sb-toy-ico">✺</span><span class="sb-toy-copy"><strong>白洞喷泉</strong><small>斥力奇点 · 物质喷涌</small></span></button>
+     <button id="sb-restore-dimensions" type="button" class="sb-phen-btn sb-toy-card sb-toy-restore" title="复原二向箔展开前的三维时空"><span class="sb-toy-ico">↺</span><span class="sb-toy-copy"><strong>时空复原</strong><small>撤销降维与虫洞</small></span></button>
     </div>
-    <label class="sb-foil-angle">倾角 <input id="sb-foil-tilt" type="range" min="-85" max="85" step="1" value="0" aria-label="二向箔投放倾角（度）"><output id="sb-foil-tilt-out">0°</output></label>
+    <label class="sb-foil-angle"><span>二向箔倾角</span><input id="sb-foil-tilt" type="range" min="-85" max="85" step="1" value="0" aria-label="二向箔投放倾角（度）"><output id="sb-foil-tilt-out">0°</output></label>
    </div>
   </div>
   <div id="sb-laws-bar" class="sb-laws-bar" hidden>
@@ -260,6 +282,13 @@ export function createDock(config) {
    </div>
   </div>
   <div id="sb-spawn-bar" class="sb-spawn-bar" hidden>
+   <div class="sb-spawn-cats" role="tablist" aria-label="造物分类筛选">
+    <button type="button" class="sb-cat-tab" data-spawncat="all" aria-selected="true">全部 (${SPAWN_CATALOG.length})</button>
+    <button type="button" class="sb-cat-tab" data-spawncat="rocky" aria-selected="false">岩质世界</button>
+    <button type="button" class="sb-cat-tab" data-spawncat="gas" aria-selected="false">气态巨星</button>
+    <button type="button" class="sb-cat-tab" data-spawncat="stellar" aria-selected="false">恒星与奇点</button>
+    <button type="button" class="sb-cat-tab" data-spawncat="minor" aria-selected="false">卫星与人造</button>
+   </div>
    <div class="sb-spawn-list" role="group" aria-label="选择要创建的天体">${spawnChipsHtml}</div>
    <div class="sb-spawn-opts">
     <div class="sb-spawn-modes" role="group" aria-label="投放初速模式">
@@ -312,6 +341,7 @@ export function createDock(config) {
    </div>
    <div class="sb-divider" aria-hidden="true"></div>
    <div class="sb-group sb-actions">
+    <button id="sb-audio-btn" type="button" class="sb-act" aria-pressed="false" title="开启或关闭程序化深空宇宙音效（默认静音）">🔇 音效</button>
     <button id="sb-reset-btn" type="button" class="sb-act" title="恢复完整六星、瑶光与归墟">↺ 重置</button>
     <button id="sb-hud-btn" type="button" class="sb-act" aria-pressed="false" title="H · 隐藏或显示界面">隐身</button>
     <button id="sb-exit-btn" type="button" class="sb-act sb-exit" title="退出沙盒，返回观星展示模式">退出</button>
@@ -321,6 +351,15 @@ export function createDock(config) {
  `;
  const tilt = dock.querySelector('#sb-foil-tilt');
  tilt.oninput = () => { dock.querySelector('#sb-foil-tilt-out').textContent = tilt.value + '°'; };
+ dock.querySelectorAll('.sb-cat-tab').forEach(tab => {
+  tab.onclick = () => {
+   const cat = tab.dataset.spawncat;
+   dock.querySelectorAll('.sb-cat-tab').forEach(t => t.setAttribute('aria-selected', String(t === tab)));
+   dock.querySelectorAll('.sb-spawn-chip').forEach(chip => {
+    chip.hidden = cat !== 'all' && chip.dataset.cat !== cat;
+   });
+  };
+ });
  document.body.append(dock);
  return dock;
 }

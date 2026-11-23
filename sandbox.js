@@ -28,6 +28,7 @@ import { createSandboxWeapons } from './sandbox-weapons.js';
 import { createCivilizationEngine } from './sandbox-civilizations.js';
 import { createWeaponControls } from './sandbox-tool-controls.js';
 import { createStrikeController } from './sandbox-strikes.js';
+import { createSandboxAudio } from './sandbox-audio.js';
 
 export function createCosmicSandbox({
  THREE,
@@ -4265,8 +4266,10 @@ export function createCosmicSandbox({
   dock.dataset.antigrav = String(config.gravityScale < 0);
 
   const hint = dock.querySelector('#sb-hint');
-  if (config.showLaws) {
-   hint.textContent = '全局物理法则 · 调高「行星互引」可贴脸捕获卫星 · 关闭「临界解体」可玩超极限自转不炸 · 可保存/回滚阵型快照';
+  if (toysOpen || config.tool === 'weapon') {
+   hint.textContent = '宇宙兵器 · 光粒点射/蓄力击穿恒星 · 二向箔降维展平三维星图 · 成对虫洞空间折跃 · 白洞喷泉强力斥力喷涌';
+  } else if (config.showLaws) {
+   hint.textContent = '全局物理法则 · 调高「行星互引」可贴脸捕获卫星 · 开启「物质与能量守恒」可看残骸回拢新生 · 可保存/回滚快照';
   } else if (config.showScenarios) {
    hint.textContent = '宇宙剧本与天象 · 一键体验三体乱纪元、双黑洞引力波、引力弹弓靶场、反重力炸花与奇点大爆炸';
   } else if (config.tool === 'spawn') {
@@ -4312,6 +4315,13 @@ export function createCosmicSandbox({
   const open = dock.dataset.openPanel !== 'toys';
   config.showScenarios = false;
   config.showLaws = false;
+  if (open && config.tool === 'spawn') {
+   config.tool = 'orbit';
+   spawnDrag.active = false;
+   spawnDrag.hoverValid = false;
+   aimHud.hidden = true;
+   renderer.domElement.style.cursor = '';
+  }
   dock.dataset.openPanel = open ? 'toys' : '';
   updateDockUI();
  };
@@ -5514,16 +5524,38 @@ export function createCosmicSandbox({
   return list.filter(Boolean);
  }
  function capturePrivate() { const userSlot=savedSnapshot;saveSnapshot(true);const point=savedSnapshot;savedSnapshot=userSlot;return point; }
+ const audio=createSandboxAudio();
+ const audioBtn=dock.querySelector('#sb-audio-btn');
+ if(audioBtn){
+  audioBtn.onclick=()=>{
+   const on=audio.setEnabled(!audio.enabled);
+   audioBtn.setAttribute('aria-pressed',String(on));
+   audioBtn.textContent=on?'🔊 音效':'🔇 音效';
+  };
+ }
  const civilizations=createCivilizationEngine({getVisual:e=>e.dynVisual||e.body?.surface,getTemperature:e=>equilibriumTempAt(e.pos,e),getThreat:e=>weapons.isFoilThreatened(e),onEvent:(title,detail,kind)=>announceEvent(title,detail,kind)});
- const strikes=createStrikeController({THREE,parent:root,spawnDebris,spawnShockwave,detonate:id=>detonateBody(id),onDisaster:(e,event)=>civilizations.notifyDisaster(e,event),onEvent:(title,detail,kind)=>announceEvent(title,detail,kind),getConservation:()=>config.conservation?conservation:null});
+ const strikes=createStrikeController({THREE,parent:root,spawnDebris,spawnShockwave,detonate:id=>{audio.play('supernova',1.1);detonateBody(id);},onDisaster:(e,event)=>civilizations.notifyDisaster(e,event),onEvent:(title,detail,kind)=>announceEvent(title,detail,kind),getConservation:()=>config.conservation?conservation:null});
  const weapons=createSandboxWeapons({THREE,parent:root,camera,skyTexture:scene.background,getEntities:()=>[...(sim?.entities||[]),...(activeDebrisCount?[dustEntity]:[])],getVisuals:visualsFor,
-  onStrike:strikes.strike,onFlatten:e=>civilizations.notifyDisaster(e,{reason:'空间降维',instant:true}),
-  onTransit:e=>{if(e.dynVisual)e.dynVisual.root.position.copy(e.pos);if(e.body)e.body.root.position.copy(e.pos);},
+  onStrike:(e,info)=>{audio.play('impact',1.0);strikes.strike(e,info);},onFlatten:e=>civilizations.notifyDisaster(e,{reason:'空间降维',instant:true}),
+  onTransit:e=>{audio.play('wormhole',.8);if(e.dynVisual)e.dynVisual.root.position.copy(e.pos);if(e.body)e.body.root.position.copy(e.pos);},
+  onWhiteHolePulse:(pos,radius)=>{
+   for(let i=0;i<6;i++){
+    const a=rand()*Math.PI*2,el=(rand()-.5)*Math.PI*.7,spd=24+rand()*28;
+    const dx=Math.cos(a)*Math.cos(el),dy=Math.sin(el),dz=Math.sin(a)*Math.cos(el);
+    spawnDebris(pos.x+dx*radius*.35,pos.y+dy*radius*.35,pos.z+dz*radius*.35,dx*spd,dy*spd,dz*spd,.62,.88,1,1.1+rand()*1.6,.92,1.6+rand()*1.4,1);
+   }
+  },
   capture:capturePrivate,restore:point=>restoreSnapshot(point,true),onEvent:(title,detail,kind)=>announceEvent(title,detail,kind)});
- const weaponControls=createWeaponControls({THREE,parent:root,camera,canvas:renderer.domElement,pickEntity:pickSandboxEntity,rayToPlane,getTilt:()=>Number(dock.querySelector('#sb-foil-tilt').value),launchParticle:weapons.launchParticle,placeFoil:weapons.placeFoil,placePortal:weapons.placePortal,onLaunch:()=>triggerBulletTime(.16,.35)});
+ const weaponControls=createWeaponControls({THREE,parent:root,camera,canvas:renderer.domElement,pickEntity:pickSandboxEntity,rayToPlane,getTilt:()=>Number(dock.querySelector('#sb-foil-tilt').value),
+  launchParticle:(from,to,opts)=>{audio.play('particle',opts?.energy||1);return weapons.launchParticle(from,to,opts);},
+  placeFoil:(pos,opts)=>{audio.play('foil',1);return weapons.placeFoil(pos,opts);},
+  placePortal:(pos,n,opts)=>{audio.play('wormhole',.9);return weapons.placePortal(pos,n,opts);},
+  placeWhiteHole:(pos,opts)=>{audio.play('whitehole',1);return weapons.placeWhiteHole(pos,opts);},
+  onLaunch:()=>triggerBulletTime(.16,.35)});
  function setWeapon(weapon) {
-  if(!['particle','foil','wormhole'].includes(weapon))return;
-  closeDockPanels(dock);endDrag(false);config.tool='weapon';selectEntity(null);controls.enabled=true;weaponControls.select(weapon);updateDockUI();
+  if(!['particle','foil','wormhole','whitehole'].includes(weapon))return;
+  closeDockPanels(dock);endDrag(false);spawnDrag.active=false;spawnDrag.hoverValid=false;aimHud.hidden=true;
+  config.tool='weapon';selectEntity(null);controls.enabled=true;weaponControls.select(weapon);updateDockUI();
  }
  dock.querySelectorAll('[data-weapon]').forEach(button=>button.onclick=()=>setWeapon(button.dataset.weapon));
  dock.querySelector('#sb-restore-dimensions').onclick=()=>weapons.restoreDimensions();

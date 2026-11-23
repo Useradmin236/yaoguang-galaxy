@@ -395,27 +395,31 @@ export function createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK,
  function createNeutronVisual(seed, radius) {
   const root = new THREE.Group();
   const spinGroup = new THREE.Group();
-  spinGroup.rotation.z = 0.52;
+  spinGroup.rotation.z = 0.56;
   root.add(spinGroup);
 
   const coreMat = new THREE.ShaderMaterial({
    uniforms: { uTime: { value: 0 }, uHdr: hdrBoost },
    vertexShader: `
-    varying vec3 vNormal,vWorld;
+    varying vec3 vNormal,vWorld,vLocal;
     void main(){
+     vLocal=normalize(position);
      vNormal=normalize(mat3(modelMatrix)*normal);
      vWorld=(modelMatrix*vec4(position,1.)).xyz;
      gl_Position=projectionMatrix*viewMatrix*vec4(vWorld,1.);
     }`,
    fragmentShader: `
     precision highp float;
-    varying vec3 vNormal,vWorld;
+    varying vec3 vNormal,vWorld,vLocal;
     uniform float uTime,uHdr;
     void main(){
      vec3 V=normalize(cameraPosition-vWorld);
      float ndv=max(dot(normalize(vNormal),V),0.);
-     float pulse=.92+.08*sin(uTime*18.);
-     vec3 col=mix(vec3(.45,.72,1.),vec3(.96,.99,1.),pow(ndv,.6))*pulse*mix(1.1,1.65,uHdr);
+     float pole=pow(abs(vLocal.y),4.2);
+     float pulse=.90+.10*sin(uTime*20.);
+     vec3 baseCol=mix(vec3(.38,.66,1.),vec3(.92,.98,1.),pow(ndv,.55));
+     vec3 poleCol=vec3(1.15,1.35,1.75)*pole*(1.1+.25*sin(uTime*34.));
+     vec3 col=(baseCol+poleCol)*pulse*mix(1.15,1.7,uHdr);
      gl_FragColor=vec4(col,1.);
      #include <tonemapping_fragment>
      #include <colorspace_fragment>
@@ -423,7 +427,7 @@ export function createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK,
   });
   const surface = new THREE.Mesh(lowSphere, coreMat);
   surface.scale.setScalar(radius);
-  root.add(surface);
+  spinGroup.add(surface);
 
   const beamMat = new THREE.ShaderMaterial({
    uniforms: { uTime: { value: 0 }, uHdr: hdrBoost },
@@ -442,18 +446,46 @@ export function createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK,
     varying vec2 vUv;
     uniform float uTime,uHdr;
     void main(){
-     // Cone tip is at vUv.y = 1, wide end at vUv.y = 0
      float along=vUv.y;
-     float fade=smoothstep(0.,.65,along)*(1.-smoothstep(.92,1.,along));
-     float shimmer=.80+.20*sin(along*28.-uTime*22.);
-     vec3 col=mix(vec3(.52,.44,1.),vec3(.78,.96,1.),along)*mix(.95,1.45,uHdr);
-     gl_FragColor=vec4(col,clamp(fade*shimmer*.52,0.,1.));
+     float fade=smoothstep(0.,.58,along)*(1.-smoothstep(.90,1.,along));
+     float helix=.65+.35*sin(vUv.x*18.84955+along*22.-uTime*26.);
+     float wave=.78+.22*sin(along*34.-uTime*30.);
+     vec3 col=mix(vec3(.44,.36,1.),vec3(.78,.97,1.),pow(along,.72))*mix(1.0,1.55,uHdr);
+     gl_FragColor=vec4(col,clamp(fade*helix*wave*.58,0.,1.));
      #include <tonemapping_fragment>
      #include <colorspace_fragment>
     }`
   });
-  const beamLen = 22;
-  const beamRadius = 2.6;
+
+  const innerBeamMat = new THREE.ShaderMaterial({
+   uniforms: { uTime: { value: 0 }, uHdr: hdrBoost },
+   transparent: true,
+   depthWrite: false,
+   side: THREE.DoubleSide,
+   blending: THREE.AdditiveBlending,
+   vertexShader: `
+    varying vec2 vUv;
+    void main(){
+     vUv=uv;
+     gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+    }`,
+   fragmentShader: `
+    precision highp float;
+    varying vec2 vUv;
+    uniform float uTime,uHdr;
+    void main(){
+     float along=vUv.y;
+     float fade=smoothstep(.04,.50,along)*(1.-smoothstep(.94,1.,along));
+     float knot=.72+.28*sin(along*46.-uTime*42.);
+     vec3 col=mix(vec3(.72,.92,1.),vec3(1.15,1.25,1.45),along)*mix(1.1,1.65,uHdr);
+     gl_FragColor=vec4(col,clamp(fade*knot*.85,0.,1.));
+     #include <tonemapping_fragment>
+     #include <colorspace_fragment>
+    }`
+  });
+
+  const beamLen = 28;
+  const beamRadius = 3.1;
   const beamTop = new THREE.Mesh(beamConeGeo, beamMat);
   beamTop.scale.set(beamRadius, beamLen, beamRadius);
   beamTop.rotation.x = Math.PI;
@@ -465,16 +497,60 @@ export function createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK,
   beamBot.position.y = -beamLen * 0.5;
   spinGroup.add(beamBot);
 
+  const innerLen = 31;
+  const innerRadius = 0.82;
+  const innerTop = new THREE.Mesh(beamConeGeo, innerBeamMat);
+  innerTop.scale.set(innerRadius, innerLen, innerRadius);
+  innerTop.rotation.x = Math.PI;
+  innerTop.position.y = innerLen * 0.5;
+  spinGroup.add(innerTop);
+
+  const innerBot = new THREE.Mesh(beamConeGeo, innerBeamMat);
+  innerBot.scale.set(innerRadius, innerLen, innerRadius);
+  innerBot.position.y = -innerLen * 0.5;
+  spinGroup.add(innerBot);
+
+  // Magnetic dipole field lines (single LineSegments draw call)
+  const magPts = [];
+  const loopCount = 6;
+  const segs = 22;
+  const maxLoopR = Math.max(3.6, radius * 3.4);
+  for (let l = 0; l < loopCount; l++) {
+   const phi = (l / loopCount) * Math.PI * 2;
+   const cPhi = Math.cos(phi), sPhi = Math.sin(phi);
+   for (let s = 0; s < segs; s++) {
+    const t0 = 0.16 + (s / segs) * (Math.PI - 0.32);
+    const t1 = 0.16 + ((s + 1) / segs) * (Math.PI - 0.32);
+    const r0 = maxLoopR * Math.sin(t0) * Math.sin(t0);
+    const r1 = maxLoopR * Math.sin(t1) * Math.sin(t1);
+    magPts.push(
+     r0 * Math.sin(t0) * cPhi, r0 * Math.cos(t0), r0 * Math.sin(t0) * sPhi,
+     r1 * Math.sin(t1) * cPhi, r1 * Math.cos(t1), r1 * Math.sin(t1) * sPhi
+    );
+   }
+  }
+  const magGeo = new THREE.BufferGeometry();
+  magGeo.setAttribute('position', new THREE.Float32BufferAttribute(magPts, 3));
+  const magMat = new THREE.LineBasicMaterial({
+   color: 0x7ad4ff,
+   transparent: true,
+   opacity: 0.36,
+   depthWrite: false,
+   blending: THREE.AdditiveBlending
+  });
+  const magnetosphere = new THREE.LineSegments(magGeo, magMat);
+  spinGroup.add(magnetosphere);
+
   const haloMat = new THREE.SpriteMaterial({
    map: glowMap,
    color: 0x8cc8ff,
    transparent: true,
-   opacity: 0.85,
+   opacity: 0.88,
    depthWrite: false,
    blending: THREE.AdditiveBlending
   });
   const halo = new THREE.Sprite(haloMat);
-  halo.scale.setScalar(radius * 7.2);
+  halo.scale.setScalar(radius * 7.6);
   root.add(halo);
 
   return {
@@ -486,13 +562,20 @@ export function createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK,
     const oy = entity.oblateY || 1;
     coreMat.uniforms.uTime.value = age;
     beamMat.uniforms.uTime.value = age;
-    spinGroup.rotation.y = (entity.spinAngle ?? age * 7.5) + seed;
+    innerBeamMat.uniforms.uTime.value = age;
+    spinGroup.rotation.y = (entity.spinAngle ?? age * 9.5) + seed;
     surface.scale.set(entity.radius * ox, entity.radius * oy, entity.radius * ox);
-    halo.scale.setScalar(entity.radius * (6.8 + (entity.flare || 0) * 2.2));
+    const magScale = Math.max(0.7, entity.radius / Math.max(0.4, radius));
+    magnetosphere.scale.setScalar(magScale);
+    magMat.opacity = 0.28 + 0.14 * Math.sin(age * 11 + seed);
+    halo.scale.setScalar(entity.radius * (7.2 + (entity.flare || 0) * 2.4));
    },
    dispose() {
     coreMat.dispose();
     beamMat.dispose();
+    innerBeamMat.dispose();
+    magGeo.dispose();
+    magMat.dispose();
     haloMat.dispose();
    }
   };

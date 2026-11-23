@@ -969,6 +969,7 @@ export function createSandboxDynamics(runtime){
   const dragFactor = config.drag > 0 ? Math.exp(-config.drag * 0.34 * h) : 1;
   const spinStepVis = Math.min(h, 0.032);
 
+  const hasChrono = !!(runtime.hasChronoFields && runtime.hasChronoFields());
   for (let s = 0; s < substeps; s++) {
    // 1. Velocity Verlet position update (saving prevPos for Swept-Segment CCD!)
    for (const e of runtime.sim.entities) {
@@ -979,9 +980,11 @@ export function createSandboxDynamics(runtime){
      e.vel.set(0, 0, 0);
      continue;
     }
-    e.pos.x += e.vel.x * h + 0.5 * e.acc.x * h * h;
-    e.pos.y += e.vel.y * h + 0.5 * e.acc.y * h * h;
-    e.pos.z += e.vel.z * h + 0.5 * e.acc.z * h * h;
+    const hL = hasChrono ? h * runtime.chronoScaleAt(e.pos) : h;
+    e._chronoH = hL;
+    e.pos.x += e.vel.x * hL + 0.5 * e.acc.x * hL * hL;
+    e.pos.y += e.vel.y * hL + 0.5 * e.acc.y * hL * hL;
+    e.pos.z += e.vel.z * hL + 0.5 * e.acc.z * hL * hL;
    }
 
    // 2. Pairwise N-body accelerations (with planet-planet boost & pinned immunity)
@@ -994,9 +997,10 @@ export function createSandboxDynamics(runtime){
      e.vel.set(0, 0, 0);
      e.acc.set(0, 0, 0);
     } else {
-     e.vel.x += 0.5 * (e.acc.x + e.accNext.x) * h;
-     e.vel.y += 0.5 * (e.acc.y + e.accNext.y) * h;
-     e.vel.z += 0.5 * (e.acc.z + e.accNext.z) * h;
+     const hL = e._chronoH ?? h;
+     e.vel.x += 0.5 * (e.acc.x + e.accNext.x) * hL;
+     e.vel.y += 0.5 * (e.acc.y + e.accNext.y) * hL;
+     e.vel.z += 0.5 * (e.acc.z + e.accNext.z) * hL;
      e.acc.copy(e.accNext);
 
      if (dragFactor < 1 && e.kind !== 'bh') {
@@ -1368,6 +1372,76 @@ export function createSandboxDynamics(runtime){
 
      // --- Planet/Moon/Comet x Planet/Moon/Comet ---
      if ((aLight && a.kind !== 'probe') && (bLight && b.kind !== 'probe')) {
+      // Planetary Roche Limit Tidal Disruption -> Saturn-like Debris Ring Formation!
+      const heavy = a.mass >= b.mass ? a : b;
+      const small = heavy === a ? b : a;
+      if (
+       config.allowBreakup && !config.conservation && !small.noBreakup &&
+       heavy.kind === 'planet' && heavy.radius >= 2.8 &&
+       heavy.mass >= small.mass * 10 &&
+       (small.kind === 'moon' || small.kind === 'comet' || small.radius <= heavy.radius * 0.48)
+      ) {
+       const rochePlanetary = heavy.radius * 2.42;
+       if (d2 < rochePlanetary * rochePlanetary) {
+        const d = Math.sqrt(d2);
+        const stress = 1 - THREE.MathUtils.smoothstep(d, heavy.radius * 1.45, rochePlanetary);
+        if (stress > (small._maxTidalThisStep || 0)) {
+         small._maxTidalThisStep = stress;
+         small._tidalTarget = heavy;
+        }
+        small.tidalDamage = (small.tidalDamage || 0) + (0.55 + stress * 1.85) * h;
+        if (rand() < Math.min(0.8, (0.28 + stress * 0.65) * h * 26)) {
+         vA.copy(heavy.pos).sub(small.pos).normalize();
+         const side = vB.crossVectors(vA, vUp).normalize();
+         const sgn = rand() < 0.5 ? 1 : -1;
+         spawnDebris(
+          small.pos.x + vA.x * small.radius * 1.15 * sgn,
+          small.pos.y + (rand() - 0.5) * 0.4,
+          small.pos.z + vA.z * small.radius * 1.15 * sgn,
+          small.vel.x + side.x * 3.8 * sgn, small.vel.y + (rand() - 0.5) * 0.6, small.vel.z + side.z * 3.8 * sgn,
+          small.color.r, small.color.g, small.color.b, 0.9 + rand() * 1.1, 0.5 + stress * 0.4, 14 + rand() * 10, small.isGasOrIce ? 1 : 0
+         );
+        }
+        if (d <= heavy.radius * 1.55 || small.tidalDamage >= 1.0) {
+         const smName = small.name;
+         const smCol = [
+          THREE.MathUtils.clamp(small.color.r * 0.9 + 0.14, 0.35, 1),
+          THREE.MathUtils.clamp(small.color.g * 0.9 + 0.14, 0.35, 1),
+          THREE.MathUtils.clamp(small.color.b * 0.9 + 0.16, 0.35, 1)
+         ];
+         const radial = vA.copy(small.pos).sub(heavy.pos);
+         const orbitDist = Math.max(heavy.radius * 1.65, radial.length());
+         radial.normalize();
+         const tang = vB.crossVectors(vUp, radial).normalize();
+         for (let k = 0; k < 110; k++) {
+          const arcAng = (k / 110) * Math.PI * 1.65 - 0.35;
+          const ca = Math.cos(arcAng), sa = Math.sin(arcAng);
+          const rx = radial.x * ca + tang.x * sa;
+          const rz = radial.z * ca + tang.z * sa;
+          const rRing = orbitDist * (0.86 + rand() * 0.42);
+          const vOrb = Math.sqrt(Math.max(0.5, gUnit() * heavy.mass * Math.max(1, config.planetGrav * 0.35) / Math.max(rRing, 1.5)));
+          const tx = -rz, tz = rx;
+          spawnDebris(
+           heavy.pos.x + rx * rRing,
+           heavy.pos.y + (rand() - 0.5) * 0.45,
+           heavy.pos.z + rz * rRing,
+           heavy.vel.x + tx * vOrb + (rand() - 0.5) * 1.1,
+           heavy.vel.y + (rand() - 0.5) * 0.4,
+           heavy.vel.z + tz * vOrb + (rand() - 0.5) * 1.1,
+           smCol[0], smCol[1], smCol[2], 0.85 + rand() * 1.15, 0.62, 18 + rand() * 14, small.isGasOrIce ? 1 : 0
+          );
+         }
+         attachOrBoostDebrisRing(heavy, { color: smCol, heat: 0.72, density: 0.94 });
+         hideEntityVisual(small);
+         small.status = 'shredded';
+         stats.shredded++;
+         spawnShockwave(small.pos, { maxRadius: Math.max(10, heavy.radius * 3.2), flashSize: 9, dur: 1.5, colorA: smCol, colorB: [0.85, 0.92, 1.0] });
+         announceEvent('洛希极限 · 潮汐解体成环', `${smName} 跌入 ${heavy.name} 洛希极限被潮汐撕裂，残骸铺展为持久碎屑星环！`, 'tde', 24.0, heavy.id);
+         continue;
+        }
+       }
+      }
+
       const minR = (a.radius + b.radius) * 0.96;
       if (d2 < minR * minR) {
        const cd = pairCooldowns.get(pairKeyFor(a, b));

@@ -1,5 +1,8 @@
 # 下一阶段施工接续
 
+> **【自主迭代第 1 轮已验收收口（2026-11-23）】**：基于 `2d71e60` 完成三大主题（天体物理奇观：脉冲星双层相对论喷流与磁层、3D 四极引力波涟漪、行星洛希极限潮汐解体成环；科幻巨构与玩具：恒星戴森云、时空减速/加速膨胀场、引力弹弓炮；沙盒体验工具：快照 JSON 导出/导入 + localStorage 持久化、120 步自适应轨道预测与近心点标记、第一人称星舰巡航 Flycam）。全套单测与 Playwright 实机回归（`wonders.cjs`、`toys.cjs`、`cosmic.cjs`、`sandbox.cjs` 21/21）全绿，零错误/警告/外网请求，已完成本地 commit（未 push）。
+> 详细账本见：[AUTONOMOUS-ITERATION-PLAN.md](AUTONOMOUS-ITERATION-PLAN.md)。
+
 施工总文件：[NEXT-ITERATION-BLUEPRINT.md](NEXT-ITERATION-BLUEPRINT.md)。仓库 E:\code\yaoguang-galaxy，基线 60b1f92。只做本地分阶段 commit，禁止 push。
 
 Stage 1–5 初次验收已完成，随后用户要求「回退ui」。各阶段正文保留当时的施工记录；当前界面和接续点以末尾UI回退记录为准。

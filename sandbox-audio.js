@@ -117,6 +117,41 @@ export function createSandboxAudio() {
      osc.connect(g); g.connect(master);
      osc.start(now + idx * 0.06); osc.stop(now + 1.55);
     });
+   } else if (kind === 'gw') {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(52, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.36);
+    osc.frequency.exponentialRampToValueAtTime(64, now + 1.05);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.22 * amp, now + 0.30);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 1.15);
+    osc.connect(g); g.connect(master);
+    osc.start(now); osc.stop(now + 1.18);
+   } else if (kind === 'dyson') {
+    [330, 495, 660].forEach((freq, idx) => {
+     const osc = ctx.createOscillator();
+     const g = ctx.createGain();
+     osc.type = 'triangle';
+     osc.frequency.setValueAtTime(freq, now + idx * 0.05);
+     g.gain.setValueAtTime(0.0001, now + idx * 0.05);
+     g.gain.linearRampToValueAtTime(0.065 * amp, now + idx * 0.05 + 0.10);
+     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.95);
+     osc.connect(g); g.connect(master);
+     osc.start(now + idx * 0.05); osc.stop(now + 1.0);
+    });
+   } else if (kind === 'chrono-slow' || kind === 'chrono-fast') {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    const fast = kind === 'chrono-fast';
+    osc.frequency.setValueAtTime(fast ? 220 : 520, now);
+    osc.frequency.exponentialRampToValueAtTime(fast ? 880 : 120, now + 0.48);
+    g.gain.setValueAtTime(0.11 * amp, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
+    osc.connect(g); g.connect(master);
+    osc.start(now); osc.stop(now + 0.55);
    } else if (kind === 'wormhole' || kind === 'whitehole') {
     const osc = ctx.createOscillator();
     const g = ctx.createGain();

@@ -50,11 +50,18 @@ export function createCameraBar() {
    <button type="button" class="sb-cam-btn" data-cam="barycenter" title="对准系统共同质心">质心</button>
    <button type="button" class="sb-cam-btn" data-cam="top" title="正俯视星盘（极佳弹弓瞄准视角）">俯视</button>
    <button type="button" class="sb-cam-btn" data-cam="side" title="低倾角侧视影院视角">侧视</button>
+   <button id="sb-fly-toggle" type="button" class="sb-cam-btn" aria-pressed="false" title="Shift+F · 第一人称星舰自由巡航视角（WASD/QE 推进，Shift 曲率加速，鼠标左键拖拽转向）">🚀 巡航</button>
    <span class="sb-cam-sep" aria-hidden="true"></span>
    <button id="sb-radar-toggle" type="button" class="sb-cam-btn sb-cam-accent" aria-pressed="true" title="展开/收起实时极坐标星图雷达与存活天体列表">◎ 星图</button>
    <button id="sb-log-toggle" type="button" class="sb-cam-btn" aria-pressed="false" title="展开/收起物理演化事件日志">📜 日志 <em id="sb-log-count">0</em></button>
   </div>
   <button id="sb-follow-chip" type="button" class="sb-follow-chip" hidden title="点击取消跟随"></button>
+  <div id="sb-fly-hud" class="sb-fly-hud" hidden aria-live="polite">
+   <span class="sb-fly-badge">🚀 星舰巡航</span>
+   <span id="sb-fly-speed">0.00 AU/s</span>
+   <span id="sb-fly-nearest">最近天体：--</span>
+   <span class="sb-fly-keys">WASD/QE 推进 · Shift 曲率 · 拖屏转向 · Esc 退出</span>
+  </div>
   <span class="sb-cam-tip">右键平移 · 滚轮缩放 · WASD/QE 漫游</span>
   <div id="sb-radar-panel" class="sb-radar-panel" hidden>
    <div class="sb-radar-head">
@@ -219,14 +226,20 @@ export function createDock(config) {
   <div id="sb-toys-bar" class="sb-scenario-bar sb-toys-drawer" hidden>
    <div class="sb-scen-row sb-toys-row">
     <span class="sb-drawer-label">宇宙兵器</span>
-    <div class="sb-phen-list sb-toys-grid" role="group" aria-label="选择宇宙兵器">
+    <div class="sb-phen-list sb-toys-grid" role="group" aria-label="选择宇宙兵器与巨构">
      <button type="button" class="sb-phen-btn sb-toy-card" data-weapon="particle" aria-pressed="false" title="4 · 光粒点射，按住蓄力，松开发射"><span class="sb-toy-ico">⚡</span><span class="sb-toy-copy"><strong>近光速光粒</strong><small>点射 / 蓄力击穿恒星</small></span></button>
      <button type="button" class="sb-phen-btn sb-toy-card" data-weapon="foil" aria-pressed="false" title="5 · 投放二向箔，渐进展开二维画卷"><span class="sb-toy-ico">❖</span><span class="sb-toy-copy"><strong>二向箔</strong><small>降维展平三维星图</small></span></button>
      <button type="button" class="sb-phen-btn sb-toy-card" data-weapon="wormhole" aria-pressed="false" title="依次安放 A 门和 B 门，物质与光粒可以穿越"><span class="sb-toy-ico">∞</span><span class="sb-toy-copy"><strong>成对虫洞</strong><small>物质与光粒空间折跃</small></span></button>
      <button type="button" class="sb-phen-btn sb-toy-card" data-weapon="whitehole" aria-pressed="false" title="投放炽热白洞喷泉，强力斥力推开周围天体并喷涌物质流"><span class="sb-toy-ico">✺</span><span class="sb-toy-copy"><strong>白洞喷泉</strong><small>斥力奇点 · 物质喷涌</small></span></button>
-     <button id="sb-restore-dimensions" type="button" class="sb-phen-btn sb-toy-card sb-toy-restore" title="复原二向箔展开前的三维时空"><span class="sb-toy-ico">↺</span><span class="sb-toy-copy"><strong>时空复原</strong><small>撤销降维与虫洞</small></span></button>
+     <button type="button" class="sb-phen-btn sb-toy-card" data-weapon="dyson" aria-pressed="false" title="点击恒星部署 3 层集能环带与数百座反光帆阵"><span class="sb-toy-ico">☉</span><span class="sb-toy-copy"><strong>恒星戴森云</strong><small>建造恒星能源巨构</small></span></button>
+     <button type="button" class="sb-phen-btn sb-toy-card" data-weapon="chrono" aria-pressed="false" title="在空间投放局部时间减速或加速膨胀气泡场"><span class="sb-toy-ico">⏳</span><span class="sb-toy-copy"><strong>时空膨胀场</strong><small>局域减速 / 跃迁加速</small></span></button>
+     <button type="button" class="sb-phen-btn sb-toy-card" data-weapon="slingshot" aria-pressed="false" title="拉弓预测 120 步弯曲轨道，发射高速弹弓探测器"><span class="sb-toy-ico">🛸</span><span class="sb-toy-copy"><strong>引力弹弓炮</strong><small>拉弓预测 · 极限借力</small></span></button>
+     <button id="sb-restore-dimensions" type="button" class="sb-phen-btn sb-toy-card sb-toy-restore" title="复原二向箔展开前的三维时空并清除虫洞与时空场"><span class="sb-toy-ico">↺</span><span class="sb-toy-copy"><strong>时空复原</strong><small>撤销降维与场域</small></span></button>
     </div>
-    <label class="sb-foil-angle"><span>二向箔倾角</span><input id="sb-foil-tilt" type="range" min="-85" max="85" step="1" value="0" aria-label="二向箔投放倾角（度）"><output id="sb-foil-tilt-out">0°</output></label>
+    <div class="sb-toys-aux">
+     <label class="sb-foil-angle"><span>二向箔倾角</span><input id="sb-foil-tilt" type="range" min="-85" max="85" step="1" value="0" aria-label="二向箔投放倾角（度）"><output id="sb-foil-tilt-out">0°</output></label>
+     <button id="sb-chrono-mode" type="button" class="sb-law-chip" data-mode="slow" title="切换时空场模式：减速滞留 (0.16×) 或 加速跃迁 (2.6×)">⏳ 时空场：减速 0.16×</button>
+    </div>
    </div>
   </div>
   <div id="sb-laws-bar" class="sb-laws-bar" hidden>
@@ -261,8 +274,11 @@ export function createDock(config) {
     </div>
     <button id="sb-breakup-btn" type="button" class="sb-law-chip sb-law-breakup" aria-pressed="true" title="关闭后所有天体免疫超临界自转解体、洛希撕裂与撞击粉碎">临界解体：开</button>
     <div class="sb-laws-snap">
-     <button id="sb-snap-save" type="button" class="sb-law-chip" title="保存当前全部天体位置、速度与参数快照">📷 保存快照</button>
+     <button id="sb-snap-save" type="button" class="sb-law-chip" title="保存当前全部天体位置、速度与参数快照（同时存入本地浏览器）">📷 保存快照</button>
      <button id="sb-snap-load" type="button" class="sb-law-chip" disabled title="一键回到上次保存的阵型快照">↺ 回滚快照</button>
+     <button id="sb-snap-export" type="button" class="sb-law-chip" title="导出当前宇宙场景为 .json 存档文件">⬇ 导出</button>
+     <button id="sb-snap-import" type="button" class="sb-law-chip" title="从 .json 存档文件恢复完整宇宙场景">⬆ 导入</button>
+     <input id="sb-snap-file" type="file" accept=".json,application/json" hidden>
     </div>
    </div>
    <div class="sb-laws-row">

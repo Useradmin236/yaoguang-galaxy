@@ -1992,60 +1992,74 @@ export function createCosmicSandbox({
   edgePool.push(btn);
  }
 
- function updateSpatialReferenceOverlays(show) {
-  if (!active || !sim || !show) {
+ function updateSpatialReferenceOverlays(showCompass, showEdges = showCompass) {
+  if (!active || !sim || !showCompass) {
    compassEl.hidden = true;
-   edgeMarkersEl.hidden = true;
-   return;
-  }
-  compassEl.hidden = false;
-  for (const cn of compassNodes) {
-   vA.copy(cn.pos).project(camera);
-   const x = (vA.x * 0.5 + 0.5) * innerWidth;
-   const y = (-vA.y * 0.5 + 0.5) * innerHeight;
-   const out = vA.z > 1 || vA.z < -1 || x < 42 || x > innerWidth - 42 || y < 86 || y > innerHeight - 130;
-   cn.el.hidden = out;
-   if (!out) {
-    cn.el.style.left = `${x.toFixed(0)}px`;
-    cn.el.style.top = `${y.toFixed(0)}px`;
+  } else {
+   compassEl.hidden = false;
+   for (const cn of compassNodes) {
+    vA.copy(cn.pos).project(camera);
+    const x = (vA.x * 0.5 + 0.5) * innerWidth;
+    const y = (-vA.y * 0.5 + 0.5) * innerHeight;
+    const out = vA.z > 1 || vA.z < -1 || x < 42 || x > innerWidth - 42 || y < 86 || y > innerHeight - 130;
+    cn.el.hidden = out;
+    if (!out) {
+     cn.el.style.left = `${x.toFixed(0)}px`;
+     cn.el.style.top = `${y.toFixed(0)}px`;
+    }
    }
   }
 
-  // Off-screen viewport-edge directional arrows for high-value bodies (BH, stars, pulsars, selected/followed)
-  edgeMarkersEl.hidden = false;
-  const tracked = [];
-  const seen = new Set();
-  const tryTrack = e => {
-   if (!e || !e.alive || seen.has(e.id)) return;
-   seen.add(e.id);
-   tracked.push(e);
-  };
-  if (followEntity) tryTrack(followEntity);
-  if (selectedEntity) tryTrack(selectedEntity);
-  for (const e of sim.entities) {
-   if (!e.alive) continue;
-   if (e.kind === 'bh' || e.kind === 'star' || e.kind === 'neutron' || e.kind === 'white-dwarf') tryTrack(e);
+  if (!active || !sim || !showEdges) {
+   edgeMarkersEl.hidden = true;
+   return;
   }
 
+  // Always-on lightweight off-screen edge beacons for escaped/distant worlds,
+  // selected/followed targets, and off-screen stars/black holes (capped at 6).
+  edgeMarkersEl.hidden = false;
+  const refCenter = sim.star?.alive ? sim.star.pos : sim.barycenter;
+  const candidates = [];
+  const seen = new Set();
+  const pushCandidate = (e, prio) => {
+   if (!e || !e.alive || seen.has(e.id)) return;
+   seen.add(e.id);
+   candidates.push({ e, prio });
+  };
+  if (followEntity) pushCandidate(followEntity, 0);
+  if (selectedEntity) pushCandidate(selectedEntity, 1);
+  for (const e of sim.entities) {
+   if (!e.alive || seen.has(e.id)) continue;
+   const dist = e.pos.distanceTo(refCenter);
+   const spd = e.vel.length();
+   const isEscapingOrFar = dist > 175 || (dist > 82 && spd > 22);
+   if (isEscapingOrFar) {
+    pushCandidate(e, 2);
+   } else if (e.kind === 'bh' || e.kind === 'star' || e.kind === 'neutron' || e.kind === 'white-dwarf') {
+    pushCandidate(e, 3);
+   }
+  }
+  candidates.sort((a, b) => a.prio - b.prio || b.e.pos.distanceTo(refCenter) - a.e.pos.distanceTo(refCenter));
+
   let used = 0;
+  const maxBeacons = Math.min(6, edgePool.length);
   const cx = innerWidth * 0.5;
   const cy = innerHeight * 0.5;
-  const padX = 54;
-  const padTop = 76;
-  const padBot = 128;
+  const padX = 56;
+  const padTop = 68;
+  const padBot = 92;
   const halfW = Math.max(80, cx - padX);
   const halfH = Math.max(80, cy - Math.max(padTop, padBot));
-  const refCenter = sim.star?.alive ? sim.star.pos : sim.barycenter;
 
-  for (const e of tracked) {
-   if (used >= edgePool.length) break;
+  for (const { e } of candidates) {
+   if (used >= maxBeacons) break;
    vA.copy(e.pos).project(camera);
    const behind = vA.z > 1;
-   let nx = behind ? -vA.x : vA.x;
-   let ny = behind ? -vA.y : vA.y;
+   const nx = behind ? -vA.x : vA.x;
+   const ny = behind ? -vA.y : vA.y;
    const sx = (nx * 0.5 + 0.5) * innerWidth;
    const sy = (-ny * 0.5 + 0.5) * innerHeight;
-   const inside = !behind && sx >= 28 && sx <= innerWidth - 28 && sy >= 56 && sy <= innerHeight - 110;
+   const inside = !behind && sx >= 28 && sx <= innerWidth - 28 && sy >= 52 && sy <= innerHeight - 86;
    if (inside) continue;
 
    let dx = sx - cx;
@@ -2067,10 +2081,10 @@ export function createCosmicSandbox({
    btn.querySelector('.sb-edge-name').textContent = e.name;
    const au = (e.pos.distanceTo(refCenter) / 31.4).toFixed(1);
    btn.querySelector('.sb-edge-dist').textContent = `${au} AU`;
-   btn.title = `点击聚焦 ${e.name}`;
+   btn.title = `点击飞往并锁定跟随 ${e.name}`;
    btn.onclick = () => {
     selectEntity(e);
-    focusEntity(e.id);
+    followBody(e);
    };
   }
   for (let i = used; i < edgePool.length; i++) edgePool[i].hidden = true;
@@ -2085,7 +2099,7 @@ export function createCosmicSandbox({
    return;
   }
   dynamicLabelsEl.hidden = !show;
-  updateSpatialReferenceOverlays(show && config.overlays);
+  updateSpatialReferenceOverlays(show && config.overlays, show);
   if (!show) { for (const b of bodies) { b.label.hidden = true; for (const m of b.moons || []) if (m.label) m.label.hidden = true; } return; }
 
   for (const e of sim.entities) {
@@ -2154,11 +2168,22 @@ export function createCosmicSandbox({
    targetPos.copy(sim.barycenter);
    camPos = targetPos.clone().add(new THREE.Vector3(-42 * Math.sqrt(sp), 96 * Math.sqrt(sp), 185 * Math.sqrt(sp)));
   } else {
-   // 'overview' frames Alkaid, expanded planet disk, and outer Guixu cleanly!
+   // 'overview' frames Alkaid, planet disk, and adapts if bodies flung farther out
    followEntity = null;
    const shiftX = sp >= 1.35 ? -68 * (sp / 2.0) : -14;
    targetPos.set(shiftX, 0, sp >= 1.35 ? 16 : 4);
-   camPos = new THREE.Vector3(shiftX - 18, Math.min(290, 142 * (0.55 + sp * 0.48)), Math.min(540, 265 * (0.55 + sp * 0.48)));
+   let maxSpan = 0;
+   if (!immediate) {
+    for (const e of sim.entities) {
+     if (!e.alive || e.id === 'guixu') continue;
+     const d = e.pos.distanceTo(sim.barycenter);
+     if (d > maxSpan && d < 3200) maxSpan = d;
+    }
+   }
+   const baseY = Math.min(290, 142 * (0.55 + sp * 0.48));
+   const baseZ = Math.min(540, 265 * (0.55 + sp * 0.48));
+   const expand = maxSpan > 210 ? Math.min(5.5, maxSpan / 185) : 1;
+   camPos = new THREE.Vector3(shiftX - 18, baseY * expand, baseZ * expand);
   }
   if (immediate) {
    camAnim = null;
@@ -2381,8 +2406,8 @@ export function createCosmicSandbox({
      updateInspectorUI();
     }
     const camDist = camera.position.distanceTo(controls.target);
-    const boost = keysHeld.has('ShiftLeft') || keysHeld.has('ShiftRight') ? 2.4 : 1.0;
-    const speed = Math.max(40, Math.min(260, camDist * 0.72)) * boost * dtReal;
+    const boost = keysHeld.has('ShiftLeft') || keysHeld.has('ShiftRight') ? 2.6 : 1.0;
+    const speed = Math.max(45, Math.min(2800, camDist * 0.85)) * boost * dtReal;
 
     camera.getWorldDirection(vA);
     vA.y = 0;
@@ -3647,7 +3672,7 @@ export function createCosmicSandbox({
   let maxD = 125;
   for (const e of alive) {
    const d = Math.hypot(e.pos.x - center.x, e.pos.z - center.z);
-   if (d > maxD && d < 520) maxD = d;
+   if (d > maxD && d < 4800) maxD = d;
   }
   lastRadarRange = Math.max(125, maxD * 1.14);
   const auSpan = (lastRadarRange / 31.4).toFixed(1);
@@ -3660,7 +3685,8 @@ export function createCosmicSandbox({
   // Concentric AU circles & cardinal axes
   radarCtx.strokeStyle = 'rgba(126, 178, 224, 0.16)';
   radarCtx.lineWidth = 1;
-  const auStep = lastRadarRange > 220 ? 2 : 1;
+  const maxAu = lastRadarRange / 31.4;
+  const auStep = maxAu > 45 ? 15 : maxAu > 18 ? 5 : maxAu > 7 ? 2 : 1;
   for (let au = auStep; au * 31.4 < lastRadarRange; au += auStep) {
    const rr = ((au * 31.4) / lastRadarRange) * padR;
    radarCtx.beginPath();
@@ -3690,11 +3716,26 @@ export function createCosmicSandbox({
   radarCtx.arc(camX, camZ, 2.4, 0, Math.PI * 2);
   radarCtx.fill();
 
-  // Plot all alive celestial bodies
+  // Plot all alive celestial bodies (clamp extreme escapees onto outer rim so none vanish)
   for (const e of alive) {
-   const px = cx + ((e.pos.x - center.x) / lastRadarRange) * padR;
-   const py = cy + ((e.pos.z - center.z) / lastRadarRange) * padR;
-   if (px < 4 || px > w - 4 || py < 4 || py > h - 4) continue;
+   let rx = ((e.pos.x - center.x) / lastRadarRange) * padR;
+   let ry = ((e.pos.z - center.z) / lastRadarRange) * padR;
+   const rLen = Math.hypot(rx, ry);
+   const clampedOut = rLen > padR - 2;
+   if (clampedOut) {
+    const s = (padR - 2) / rLen;
+    rx *= s;
+    ry *= s;
+   }
+   const px = cx + rx;
+   const py = cy + ry;
+   if (clampedOut) {
+    radarCtx.strokeStyle = 'rgba(188, 217, 242, 0.55)';
+    radarCtx.lineWidth = 1;
+    radarCtx.beginPath();
+    radarCtx.arc(px, py, 5.2, 0, Math.PI * 2);
+    radarCtx.stroke();
+   }
 
    const isSel = selectedEntity === e;
    const isFol = followEntity === e;
@@ -3750,8 +3791,11 @@ export function createCosmicSandbox({
    }).join('');
    radarListEl.querySelectorAll('[data-ent-id]').forEach(btn => {
     btn.onclick = () => {
-     selectEntity(btn.dataset.entId);
-     focusEntity(btn.dataset.entId);
+     const ent = selectEntity(btn.dataset.entId);
+     if (!ent) return;
+     const dist = ent.pos.distanceTo(center);
+     if (dist > 190 || ent.vel.length() > 18) followBody(ent);
+     else focusEntity(ent);
     };
     btn.ondblclick = () => {
      selectEntity(btn.dataset.entId);
@@ -4112,6 +4156,13 @@ export function createCosmicSandbox({
    spdNum.value = kmS;
   }
   setRangePct(spdSlider);
+  const circBtn = inspector.querySelector('#sb-insp-circ');
+  const homeStar = sim?.star?.alive ? sim.star : sim?.entities.find(x => x.alive && x.kind === 'star' && x !== e);
+  const nearAttr = dominantAttractorNear(e.pos, e, e.kind);
+  const refAttr = homeStar || nearAttr;
+  const isFarOut = refAttr && refAttr !== e && e.pos.distanceTo(refAttr.pos) > 220;
+  circBtn.textContent = isFarOut ? '拉回入轨' : '精准圆轨';
+  circBtn.title = isFarOut ? `将该远距逃逸天体召回 ${refAttr.name} 星系圆轨` : '按最近主引力源自动配成精准圆轨';
 
   // Spin Speed slider + direct numeric box (% ω_c)
   const spinRow = inspector.querySelector('#sb-insp-spin-row');
@@ -5181,12 +5232,34 @@ export function createCosmicSandbox({
   const e = sim.entities.find(x => x.id === id && x.alive);
   if (!e) return false;
   e.pinned = false;
-  const attr = dominantAttractorNear(e.pos, e, e.kind);
+  let attr = dominantAttractorNear(e.pos, e, e.kind);
   if (!attr) return false;
+  const homeStar = sim.star?.alive && sim.star !== e ? sim.star : sim.entities.find(x => x.alive && x.kind === 'star' && x !== e);
+  const distRef = (homeStar || attr).pos.distanceTo(e.pos);
+  let recalled = false;
+  if (distRef > 220 && !isCompactKind(e.kind)) {
+   recalled = true;
+   if (homeStar) attr = homeStar;
+   const rel = e.pos.clone().sub(attr.pos);
+   let dirX = rel.x, dirZ = rel.z;
+   const hLen = Math.hypot(dirX, dirZ);
+   if (hLen < 1e-3) { dirX = 1; dirZ = 0; }
+   else { dirX /= hLen; dirZ /= hLen; }
+   const safeR = Math.max(82, 96 * Math.max(1, (config.orbitSpread || 1) * 0.56));
+   e.pos.set(attr.pos.x + dirX * safeR, attr.pos.y, attr.pos.z + dirZ * safeR);
+   e.prevPos.copy(e.pos);
+   if (e.trailHistory) e.trailHistory.length = 0;
+  }
   e.vel.copy(circularVelocityAround(e.pos, attr, e.kind, retrograde));
   e.baseSpeed = e.vel.length();
   e.peakSpeed = e.baseSpeed;
-  showBanner('精准入轨', `${e.name} 已匹配环绕 ${attr.name} 的标准圆轨速度`, 'info');
+  if (recalled) {
+   applyVisualPoses(0);
+   followBody(e);
+   showBanner('召回入轨', `${e.name} 已从深空召回并进入环绕 ${attr.name} 的稳定圆轨`, 'info');
+  } else {
+   showBanner('精准入轨', `${e.name} 已匹配环绕 ${attr.name} 的标准圆轨速度`, 'info');
+  }
   updateInspectorUI();
   return true;
  }
@@ -5309,23 +5382,32 @@ export function createCosmicSandbox({
   config.logOpen = false;
   document.body.dataset.sandbox = 'true';
 
-  // Unlock full 3D space navigation inside Sandbox!
+  // Unlock responsive 3D space navigation & deep-space zoom range inside Sandbox
   savedControls = {
    enablePan: controls.enablePan,
    screenSpacePanning: controls.screenSpacePanning,
+   rotateSpeed: controls.rotateSpeed,
+   zoomSpeed: controls.zoomSpeed,
    panSpeed: controls.panSpeed,
    minDistance: controls.minDistance,
    maxDistance: controls.maxDistance,
    minPolarAngle: controls.minPolarAngle,
-   maxPolarAngle: controls.maxPolarAngle
+   maxPolarAngle: controls.maxPolarAngle,
+   cameraFar: camera.far
   };
   controls.enablePan = true;
   controls.screenSpacePanning = true;
-  controls.panSpeed = 1.15;
-  controls.minDistance = 8;
-  controls.maxDistance = 1280;
+  controls.rotateSpeed = 0.85;
+  controls.zoomSpeed = 1.35;
+  controls.panSpeed = 1.45;
+  controls.minDistance = 4;
+  controls.maxDistance = 16000;
   controls.minPolarAngle = 0.04;
   controls.maxPolarAngle = Math.PI * 0.96;
+  if (camera.far < 30000) {
+   camera.far = 30000;
+   camera.updateProjectionMatrix();
+  }
 
   onEnter();
   initSimulation(hostSimTime);
@@ -5435,15 +5517,21 @@ export function createCosmicSandbox({
   document.body.dataset.sandbox = 'false';
   renderer.domElement.style.cursor = '';
 
-  // Restore exact Observatory OrbitControls limits
+  // Restore exact Observatory OrbitControls limits & camera far plane
   if (savedControls) {
    controls.enablePan = savedControls.enablePan;
    controls.screenSpacePanning = savedControls.screenSpacePanning;
+   controls.rotateSpeed = savedControls.rotateSpeed;
+   controls.zoomSpeed = savedControls.zoomSpeed;
    controls.panSpeed = savedControls.panSpeed;
    controls.minDistance = savedControls.minDistance;
    controls.maxDistance = savedControls.maxDistance;
    controls.minPolarAngle = savedControls.minPolarAngle;
    controls.maxPolarAngle = savedControls.maxPolarAngle;
+   if (savedControls.cameraFar && camera.far !== savedControls.cameraFar) {
+    camera.far = savedControls.cameraFar;
+    camera.updateProjectionMatrix();
+   }
    savedControls = null;
   }
 

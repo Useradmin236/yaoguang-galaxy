@@ -1,5 +1,10 @@
 # 下一阶段施工接续
 
+> **【UI 审美统一、防拥挤减法与 1080p@125% 适配（2026-11-25）】**：进入纯粹优化阶段（零堆料），解决实验页（沙盒）配色偏花哨、18 键长条难找功能以及 `1080p @ 125%`（真实浏览器视口约 `1536 × 748`）下的拥挤与遮挡问题：
+> 1. **配色 100% 回归展示页冷月银蓝毛玻璃**：清除 [sandbox.css](../sandbox.css) 中全部橙黄/亮紫发光外框、红绿棕紫高饱和分色、肥圆角覆盖与系统彩色 Emoji（[sandbox-ui.js](../sandbox-ui.js)、[sandbox.js](../sandbox.js)、[sandbox-scenarios.js](../sandbox-scenarios.js)），统一复用观测台 `var(--glass)`、`var(--line)`、`var(--accent)` 与不对称微切角；同步拉平展示页右下角 `#quick-sandbox` 的高度、等距与底色，并修复 [index.html](../index.html) 右上导航 `霁晞 · 示例服务` 编码损坏字符。
+> 2. **防拥挤与直觉分组**：默认进入沙盒时收起右上星图雷达大圆盘（`radarOpen: false`）与左上冗余副标题，隐藏底栏下沿常驻长句；底栏精简为分舱结构（`漫游 · 造物 · 抓取 · 玩具` | `剧本 · 法则` | `Ⅱ · 1× · 10× · 直输框` | `选项 ▾ · 重置 · 隐身 · 退出`），低频项收归 `#sb-more-menu` 互斥浮层；造物抽屉默认落于 10 颗「精选常用」天体；左侧检查器默认仅展示核心速率/质量与底部 5 键，「物理细节与保护锁」「双体轨道编排」「坐标与速度矢量」改为互斥手风琴按需展开。
+> 3. **1080p @ 125% 视口专项适配与回归全绿**：新增 `max-height: 840px` 紧凑断点，修复展示页 `#details` 卡片压住左上 `.view-meta` 的遮挡问题；在 `1536 × 748`（`deviceScaleFactor: 1.25`）与 `390 × 844` 下完成实机截图复审，串行回归 `weapons.cjs` (23/23)、`conservation.cjs` (14/14)、`cosmic.cjs`、`wonders.cjs` (8/8)、`toys.cjs`、`sandbox.cjs` (21/21) 全部通过（0 错误 / 0 警告 / 0 外网请求），仅做本地 commit，未 push。
+
 > **【自主迭代第 1 轮已验收收口（2026-11-23）】**：基于 `2d71e60` 完成三大主题（天体物理奇观：脉冲星双层相对论喷流与磁层、3D 四极引力波涟漪、行星洛希极限潮汐解体成环；科幻巨构与玩具：恒星戴森云、时空减速/加速膨胀场、引力弹弓炮；沙盒体验工具：快照 JSON 导出/导入 + localStorage 持久化、120 步自适应轨道预测与近心点标记、第一人称星舰巡航 Flycam）。全套单测与 Playwright 实机回归（`wonders.cjs`、`toys.cjs`、`cosmic.cjs`、`sandbox.cjs` 21/21）全绿，零错误/警告/外网请求，已完成本地 commit（未 push）。
 > 详细账本见：[AUTONOMOUS-ITERATION-PLAN.md](AUTONOMOUS-ITERATION-PLAN.md)。
 

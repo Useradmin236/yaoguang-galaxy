@@ -40,18 +40,18 @@ export const SANDBOX_SCENARIOS = Object.freeze([
  {
   id: 'supernova',
   name: '超新星末日',
-  icon: '💥',
+  icon: '✺',
   badge: '爆裂',
   summary: '红巨星伴星坠入主星瑶光，秒级触发席卷星系的极超新星爆发'
  }
 ]);
 
 export const SANDBOX_PHENOMENA = Object.freeze([
- { id: 'detonate-star', label: '引爆主星超新星', icon: '💥', kind: 'danger', title: '立刻引爆场内最重恒星，激波横扫星系并坍缩出残骸' },
- { id: 'comet-storm', label: '彗星潮汐雨', icon: '☄', kind: 'cool', title: '从外缘向核心倾泻 8 颗冰核彗星，看潮汐撕裂流星雨' },
- { id: 'summon-pulsar', label: '脉冲星灯塔', icon: '✧', kind: 'violet', title: '投放一颗高速旋转双极脉冲星切入星系' },
- { id: 'anti-gravity', label: '反重力炸花', icon: '⚡', kind: 'gold', title: '切换负引力斥力场（-1.2×），一键把整个星系炸成礼花' },
- { id: 'big-bang', label: '奇点大爆炸', icon: '✦', kind: 'dawn', title: '清空旧宇宙，从奇点爆发全新原行星盘与新生恒星' }
+ { id: 'detonate-star', label: '引爆主星超新星', icon: '✺', kind: 'danger', title: '立刻引爆场内最重恒星，激波横扫星系并坍缩出残骸' },
+ { id: 'comet-storm', label: '彗星潮汐雨', icon: '✧', kind: 'cool', title: '从外缘向核心倾泻 8 颗冰核彗星，看潮汐撕裂流星雨' },
+ { id: 'summon-pulsar', label: '脉冲星灯塔', icon: '✦', kind: 'violet', title: '投放一颗高速旋转双极脉冲星切入星系' },
+ { id: 'anti-gravity', label: '反重力炸花', icon: '◈', kind: 'gold', title: '切换负引力斥力场（-1.2×），一键把整个星系炸成礼花' },
+ { id: 'big-bang', label: '奇点大爆炸', icon: '◎', kind: 'dawn', title: '清空旧宇宙，从奇点爆发全新原行星盘与新生恒星' }
 ]);
 
 export const SANDBOX_EGGS = Object.freeze([

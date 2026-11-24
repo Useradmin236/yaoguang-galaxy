@@ -134,13 +134,13 @@ function assertViewportLayout(layout, label) {
 }
 
 async function checkDefaultLayout(page, label) {
- assert.equal(await page.locator('#sandbox-dock details, #sb-insp-fine-tab').count(), 0, `${label} must restore the original toolbar and full inspector`);
- const folded = ['#sb-scenario-bar', '#sb-laws-bar', '#sb-toys-bar', '#sb-spawn-bar', '#sb-inspector'];
+ assert.equal(await page.locator('#sb-more-menu').count(), 1, `${label} must group low-frequency options into #sb-more-menu`);
+ const folded = ['#sb-scenario-bar', '#sb-laws-bar', '#sb-toys-bar', '#sb-spawn-bar', '#sb-inspector', '#sb-radar-panel'];
  for (const selector of folded) {
-  assert.equal(await page.locator(selector).count(), 1, `${label} must retain legacy control ${selector}`);
-  assert.equal(await page.locator(selector).isVisible(), false, `${label} ${selector} must be folded by default`);
+  assert.equal(await page.locator(selector).count(), 1, `${label} must retain control ${selector}`);
+  assert.equal(await page.locator(selector).isVisible(), false, `${label} ${selector} must be folded by default to prevent crowding`);
  }
- for (const selector of ['[data-tool="orbit"]', '[data-tool="spawn"]', '[data-tool="grab"]', '#sb-scenario-btn', '#sb-laws-btn', '#sb-toys-btn', '#sb-speed-num', '#sb-overlay-btn', '#sb-exit-btn', '[data-cam="top"]', '#sb-radar-toggle', '#sb-log-toggle']) {
+ for (const selector of ['[data-tool="orbit"]', '[data-tool="spawn"]', '[data-tool="grab"]', '#sb-scenario-btn', '#sb-laws-btn', '#sb-toys-btn', '#sb-speed-num', '#sb-more-sum', '#sb-exit-btn', '[data-cam="top"]', '#sb-radar-toggle', '#sb-log-toggle']) {
   assert.equal(await page.locator(selector).isVisible(), true, `${label} ${selector} entry must be visible`);
  }
  const layout = await measureLayout(page);
@@ -509,8 +509,9 @@ async function runChecks() {
   });
   await setUISpeed(page, 0);
   await clickUI(page, '#sb-insp-follow');
-  assert.equal(await page.locator('#sb-insp-temp-num').isVisible(), true, 'full inspector must directly expose temperature');
-  assert.equal(await page.locator('#sb-pair-box').isVisible(), true, 'full inspector must directly expose pair controls');
+  assert.equal(await page.locator('#sb-insp-mass-num').isVisible(), true, 'compact inspector must expose core mass input immediately');
+  assert.equal(await page.locator('#sb-insp-temp-num').isVisible(), false, 'secondary physical details must fold by default to avoid crowding');
+  assert.equal(await page.locator('#sb-pair-box').isVisible(), false, 'pairwise director must fold by default until opened');
   await clickUI(page, '#sb-insp-nobreakup');
   await typeNum(page, '#sb-insp-spin-num', 175);
   await typeNum(page, '#sb-insp-temp-num', 2800);

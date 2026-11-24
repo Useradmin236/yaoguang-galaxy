@@ -92,7 +92,7 @@ export function createCosmicSandbox({
   allowBreakup: true,
   conservation: false,
   hudHidden: false,
-  radarOpen: typeof window !== 'undefined' ? window.innerWidth >= 1080 : true,
+  radarOpen: false,
   logOpen: false,
   overlays: false,
   autoBulletTime: true
@@ -4167,7 +4167,7 @@ export function createCosmicSandbox({
 
    const pickBtn = inspector.querySelector('#sb-pair-pick');
    pickBtn.setAttribute('aria-pressed', String(pairState.pickingTarget));
-   pickBtn.textContent = pairState.pickingTarget ? '🎯 点选B…' : '🎯 点选';
+   pickBtn.textContent = pairState.pickingTarget ? '⊕ 点选B…' : '⊕ 点选';
 
    const pairTel = inspector.querySelector('#sb-pair-tel');
    if (target) {
@@ -4230,19 +4230,19 @@ export function createCosmicSandbox({
    const tName = target?.name || 'B';
    execBtn.dataset.mode = pairState.mode;
    execBtn.textContent = pairState.mode === 'collide'
-    ? (pairState.collideOblique ? `💥 斜向擦撞 ${tName}` : `💥 发射撞击 ${tName}`)
+    ? (pairState.collideOblique ? `斜向擦撞 ${tName}` : `发射撞击 ${tName}`)
     : pairState.mode === 'escape'
-     ? `🚀 挣脱 ${tName} 逃逸`
+     ? `挣脱 ${tName} 逃逸`
      : pairState.mode === 'orbit'
-      ? `🔄 与 ${tName} 配平互绕`
-      : `🛸 借 ${tName} 引力弹弓`;
+      ? `与 ${tName} 配平互绕`
+      : `借 ${tName} 引力弹弓`;
   }
 
   // Collapsible 3D Position & Velocity Vector Editor sync
   const vecToggle = inspector.querySelector('#sb-vec-toggle');
   const vecBox = inspector.querySelector('#sb-vec-box');
   vecToggle.setAttribute('aria-expanded', String(pairState.vecExpanded));
-  vecToggle.textContent = pairState.vecExpanded ? '📍 坐标 / 速度矢量直改 ▾' : '📍 坐标 / 速度矢量直改 ▸';
+  vecToggle.textContent = pairState.vecExpanded ? '坐标与速度矢量 ▾' : '坐标与速度矢量 ▸';
   vecBox.hidden = !pairState.vecExpanded;
   if (pairState.vecExpanded) {
    const setIfIdle = (id, val) => {
@@ -4260,26 +4260,26 @@ export function createCosmicSandbox({
   // Per-body protection locks
   const noBreakBtn = inspector.querySelector('#sb-insp-nobreakup');
   noBreakBtn.setAttribute('aria-pressed', String(!!e.noBreakup));
-  noBreakBtn.textContent = e.noBreakup ? '🔒 不解体(已锁)' : '🔒 不解体';
+  noBreakBtn.textContent = e.noBreakup ? '不解体 · 已锁' : '不解体';
   const pinBtn = inspector.querySelector('#sb-insp-pin');
   pinBtn.setAttribute('aria-pressed', String(!!e.pinned));
-  pinBtn.textContent = e.pinned ? '📌 已钉死' : '📌 空间锚定';
+  pinBtn.textContent = e.pinned ? '已空间锚定' : '空间锚定';
 
   const followBtn = inspector.querySelector('#sb-insp-follow');
-  followBtn.textContent = followEntity === e ? '◉ 追踪中' : '◎ 追踪';
+  followBtn.textContent = followEntity === e ? '追踪中' : '追踪';
   followBtn.setAttribute('aria-pressed', String(followEntity === e));
 
   const ringBtn = inspector.querySelector('#sb-insp-ring');
   ringBtn.hidden = e.kind === 'bh' || e.kind === 'probe';
-  ringBtn.textContent = e.impactRing ? '◎ 加强环' : '◎ 造星环';
+  ringBtn.textContent = e.impactRing ? '加强环' : '造星环';
 
   const moonsBtn = inspector.querySelector('#sb-insp-moons');
   moonsBtn.hidden = e.kind === 'probe' || e.kind === 'comet' || e.kind === 'moon';
-  moonsBtn.textContent = (e.kind === 'star' || e.kind === 'bh') ? '🪐 配星系' : '🪐 配卫星';
+  moonsBtn.textContent = (e.kind === 'star' || e.kind === 'bh') ? '配星系' : '配卫星';
 
   const detBtn = inspector.querySelector('#sb-insp-detonate');
   detBtn.hidden = e.kind === 'bh';
-  detBtn.textContent = e.kind === 'white-dwarf' ? '💥 Ia爆发' : e.kind === 'star' ? '💥 超新星' : e.kind === 'neutron' ? '💥 磁星爆' : '💥 引爆';
+  detBtn.textContent = e.kind === 'white-dwarf' ? 'Ia爆发' : e.kind === 'star' ? '超新星' : e.kind === 'neutron' ? '磁星爆' : '引爆';
  }
 
  // Bottom Floating Sandbox Instrument Dock
@@ -4349,7 +4349,7 @@ export function createCosmicSandbox({
   retroBtn.hidden = config.spawnMode === 'stationary';
 
   const eggBadge = dock.querySelector('#sb-egg-badge');
-  eggBadge.textContent = `★ 彩蛋 ${unlockedEggs.size} / ${SANDBOX_EGGS.length}`;
+  eggBadge.textContent = `✦ 彩蛋 ${unlockedEggs.size} / ${SANDBOX_EGGS.length}`;
   eggBadge.dataset.complete = String(unlockedEggs.size >= SANDBOX_EGGS.length);
   eggBadge.title = SANDBOX_EGGS.map(eg => `${unlockedEggs.has(eg.id) ? '★' : '☆'} ${eg.title}：${eg.desc}`).join('\n');
 
@@ -4386,7 +4386,7 @@ export function createCosmicSandbox({
 
   const brkBtn = dock.querySelector('#sb-breakup-btn');
   brkBtn.setAttribute('aria-pressed', String(!config.allowBreakup));
-  brkBtn.textContent = config.allowBreakup ? '临界解体：开' : '🔒 全域不解体';
+  brkBtn.textContent = config.allowBreakup ? '临界解体：开' : '全域不解体';
 
   const snapLoadBtn = dock.querySelector('#sb-snap-load');
   snapLoadBtn.disabled = !savedSnapshot;
@@ -4394,7 +4394,7 @@ export function createCosmicSandbox({
   const antiBtn = dock.querySelector('[data-phenom="anti-gravity"]');
   if (antiBtn) {
    antiBtn.setAttribute('aria-pressed', String(config.gravityScale < 0));
-   antiBtn.innerHTML = config.gravityScale < 0 ? '<span>⚡</span>恢复引力' : '<span>⚡</span>反重力炸花';
+   antiBtn.innerHTML = config.gravityScale < 0 ? '<span>◈</span>恢复引力' : '<span>◈</span>反重力炸花';
   }
 
   dock.querySelector('#sb-bullet-btn').setAttribute('aria-pressed', String(config.autoBulletTime));
@@ -4431,7 +4431,24 @@ export function createCosmicSandbox({
   }
  }
 
- dock.querySelectorAll('[data-tool]').forEach(btn => { btn.onclick = () => setTool(btn.dataset.tool); });
+ dock.querySelectorAll('[data-tool]').forEach(btn => {
+  btn.onclick = () => {
+   const m = dock.querySelector('#sb-more-menu');
+   if (m) m.open = false;
+   setTool(btn.dataset.tool);
+  };
+ });
+ const moreMenuEl = dock.querySelector('#sb-more-menu');
+ if (moreMenuEl) {
+  moreMenuEl.addEventListener('toggle', () => {
+   if (moreMenuEl.open) {
+    config.showScenarios = false;
+    config.showLaws = false;
+    dock.dataset.openPanel = '';
+    updateDockUI();
+   }
+  });
+ }
  dock.querySelectorAll('[data-spawn]').forEach(btn => { btn.onclick = () => setSpawnType(btn.dataset.spawn); });
  dock.querySelectorAll('[data-spawnmode]').forEach(btn => { btn.onclick = () => setSpawnMode(btn.dataset.spawnmode); });
  dock.querySelectorAll('[data-scenario]').forEach(btn => { btn.onclick = () => loadScenario(btn.dataset.scenario); });
@@ -5288,7 +5305,7 @@ export function createCosmicSandbox({
   dynamicLabelsEl.hidden = false;
   compassEl.hidden = false;
   edgeMarkersEl.hidden = false;
-  config.radarOpen = innerWidth >= 1080;
+  config.radarOpen = false;
   config.logOpen = false;
   document.body.dataset.sandbox = 'true';
 
@@ -5732,7 +5749,7 @@ export function createCosmicSandbox({
   audioBtn.onclick=()=>{
    const on=audio.setEnabled(!audio.enabled);
    audioBtn.setAttribute('aria-pressed',String(on));
-   audioBtn.textContent=on?'🔊 音效':'🔇 音效';
+   audioBtn.textContent=on?'♪ 音效：开':'♪ 音效';
   };
  }
  const civilizations=createCivilizationEngine({getVisual:e=>e.dynVisual||e.body?.surface,getTemperature:e=>equilibriumTempAt(e.pos,e),getThreat:e=>weapons.isFoilThreatened(e),onEvent:(title,detail,kind)=>announceEvent(title,detail,kind)});
@@ -5771,7 +5788,7 @@ export function createCosmicSandbox({
   chronoModeBtn.onclick = () => {
    chronoMode = chronoMode === 'slow' ? 'fast' : 'slow';
    chronoModeBtn.dataset.mode = chronoMode;
-   chronoModeBtn.textContent = chronoMode === 'fast' ? '⏳ 时空场：加速 2.6×' : '⏳ 时空场：减速 0.16×';
+   chronoModeBtn.textContent = chronoMode === 'fast' ? '◷ 时空场：加速 2.6×' : '◷ 时空场：减速 0.16×';
   };
  }
 

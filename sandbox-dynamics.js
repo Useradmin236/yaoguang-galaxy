@@ -992,22 +992,23 @@ export function createSandboxDynamics(runtime){
 
    // 3. Velocity update, drag, spin/oblateness/critical breakup, thermal evolution & slingshots
    for (const e of runtime.sim.entities) {
-    if (!e.alive || drag.target === e) continue;
+    if (!e.alive || e.dimensionState || drag.target === e) continue;
+    const hL = e._chronoH ?? h;
     if (e.pinned) {
      e.vel.set(0, 0, 0);
      e.acc.set(0, 0, 0);
     } else {
-     const hL = e._chronoH ?? h;
      e.vel.x += 0.5 * (e.acc.x + e.accNext.x) * hL;
      e.vel.y += 0.5 * (e.acc.y + e.accNext.y) * hL;
      e.vel.z += 0.5 * (e.acc.z + e.accNext.z) * hL;
      e.acc.copy(e.accNext);
 
-     if (dragFactor < 1 && e.kind !== 'bh') {
+     if (config.drag > 0 && e.kind !== 'bh') {
+      const df = hasChrono ? Math.exp(-config.drag * 0.34 * hL) : dragFactor;
       const bv = runtime.sim.baryVel;
-      e.vel.x = bv.x + (e.vel.x - bv.x) * dragFactor;
-      e.vel.y = bv.y + (e.vel.y - bv.y) * dragFactor;
-      e.vel.z = bv.z + (e.vel.z - bv.z) * dragFactor;
+      e.vel.x = bv.x + (e.vel.x - bv.x) * df;
+      e.vel.y = bv.y + (e.vel.y - bv.y) * df;
+      e.vel.z = bv.z + (e.vel.z - bv.z) * df;
      }
 
      const spdSq = e.vel.lengthSq();
@@ -1015,16 +1016,17 @@ export function createSandboxDynamics(runtime){
     }
 
     if (Math.abs(e.radius - e.targetRadius) > 0.005) {
-     e.radius += (e.targetRadius - e.radius) * Math.min(1, h * 8);
+     e.radius += (e.targetRadius - e.radius) * Math.min(1, hL * 8);
     }
 
     // Cool molten impact crust slowly
-    if (e.lavaHeat > 0.002) e.lavaHeat *= Math.exp(-0.042 * h);
+    if (e.lavaHeat > 0.002) e.lavaHeat *= Math.exp(-0.042 * hL);
     else if (e.lavaHeat) e.lavaHeat = 0;
 
     // Spin rotation, centrifugal equatorial oblateness & critical spin breakup!
     if (e.kind !== 'bh' && e.kind !== 'probe') {
-     e.spinAngle = (e.spinAngle || 0) + (e.spinRate || 0) * 2.3 * spinStepVis;
+     const localSpinVis = Math.min(hL, 0.032);
+     e.spinAngle = (e.spinAngle || 0) + (e.spinRate || 0) * 2.3 * localSpinVis;
      const crit = criticalSpinFor(e);
      const ratio = Number.isFinite(crit) ? Math.abs(e.spinRate || 0) / Math.max(crit, 0.05) : 0;
      const ob = Math.min(ratio, 1.38);
@@ -1048,7 +1050,7 @@ export function createSandboxDynamics(runtime){
        );
       }
       if (config.allowBreakup && !e.noBreakup) {
-       e.spinDamage = (e.spinDamage || 0) + (0.58 + (ratio - 1.0) * 1.5) * h;
+       e.spinDamage = (e.spinDamage || 0) + (0.58 + (ratio - 1.0) * 1.5) * hL;
        if (e.spinDamage >= 1.0) {
         triggerSpinBreakup(e);
         continue;
@@ -1057,7 +1059,7 @@ export function createSandboxDynamics(runtime){
        e.spinDamage = 0;
       }
      } else if (e.spinDamage) {
-      e.spinDamage = Math.max(0, e.spinDamage - h * 0.45);
+      e.spinDamage = Math.max(0, e.spinDamage - hL * 0.45);
      }
     }
 
@@ -1207,6 +1209,11 @@ export function createSandboxDynamics(runtime){
          (b.kind === 'white-dwarf' && a.kind === 'star')) {
       const minR = (a.radius + b.radius) * 1.1;
       if (d2 < minR * minR) {
+       if (!config.allowBreakup || a.noBreakup || b.noBreakup) {
+        const cd = pairCooldowns.get(pairKeyFor(a, b));
+        if (!cd || runtime.simTime >= cd) handleElasticBounce(a, b);
+        continue;
+       }
        const wd = a.kind === 'white-dwarf' ? a : b;
        const other = wd === a ? b : a;
        const nmA = a.name, nmB = b.name;
@@ -1225,6 +1232,11 @@ export function createSandboxDynamics(runtime){
       const other = wd === a ? b : a;
       const minR = other.radius * 2.4 + wd.radius;
       if (d2 < minR * minR) {
+       if (!config.allowBreakup || wd.noBreakup || other.noBreakup) {
+        const cd = pairCooldowns.get(pairKeyFor(a, b));
+        if (!cd || runtime.simTime >= cd) handleElasticBounce(a, b);
+        continue;
+       }
        if (other.kind === 'bh') handleNeutronBlackHole(wd, other);
        else triggerTypeIaSupernova(wd, `${wd.name} 撞击 ${other.name}，引爆高能 Ia 型热核超新星！`);
        continue;
@@ -1236,6 +1248,11 @@ export function createSandboxDynamics(runtime){
      if (a.kind === 'star' && b.kind === 'star') {
       const minR = (a.radius + b.radius) * 0.92;
       if (d2 < minR * minR) {
+       if (!config.allowBreakup || a.noBreakup || b.noBreakup) {
+        const cd = pairCooldowns.get(pairKeyFor(a, b));
+        if (!cd || runtime.simTime >= cd) handleElasticBounce(a, b);
+        continue;
+       }
        if (seg.t < 0.99) {
         a.pos.lerpVectors(a.prevPos, a.pos, seg.t);
         b.pos.lerpVectors(b.prevPos, b.pos, seg.t);
@@ -1250,6 +1267,11 @@ export function createSandboxDynamics(runtime){
      if (a.kind === 'neutron' && b.kind === 'neutron') {
       const minR = (a.radius + b.radius) * 1.55;
       if (d2 < minR * minR) {
+       if (!config.allowBreakup || a.noBreakup || b.noBreakup) {
+        const cd = pairCooldowns.get(pairKeyFor(a, b));
+        if (!cd || runtime.simTime >= cd) handleElasticBounce(a, b);
+        continue;
+       }
        handleKilonova(a, b);
        continue;
       }
@@ -1262,6 +1284,11 @@ export function createSandboxDynamics(runtime){
       const bh = a.kind === 'bh' ? a : b;
       const minR = bh.radius * 2.5 + ns.radius;
       if (d2 < minR * minR) {
+       if (!config.allowBreakup || ns.noBreakup || bh.noBreakup) {
+        const cd = pairCooldowns.get(pairKeyFor(a, b));
+        if (!cd || runtime.simTime >= cd) handleElasticBounce(a, b);
+        continue;
+       }
        handleNeutronBlackHole(ns, bh);
        continue;
       }
@@ -1274,6 +1301,11 @@ export function createSandboxDynamics(runtime){
       const st = a.kind === 'star' ? a : b;
       const minR = (st.radius + ns.radius) * 0.95;
       if (d2 < minR * minR) {
+       if (!config.allowBreakup || ns.noBreakup || st.noBreakup) {
+        const cd = pairCooldowns.get(pairKeyFor(a, b));
+        if (!cd || runtime.simTime >= cd) handleElasticBounce(a, b);
+        continue;
+       }
        const pos = st.pos.clone(), vel = st.vel.clone(), tm = st.mass + ns.mass;
        const nsName = ns.name, stName = st.name;
        hideEntityVisual(ns);
@@ -1312,6 +1344,11 @@ export function createSandboxDynamics(runtime){
       if (attr.kind === 'white-dwarf') {
        const hitR = (attr.radius + p.radius) * 1.05;
        if (d2 < hitR * hitR) {
+        if (!config.allowBreakup || p.noBreakup) {
+         const cd = pairCooldowns.get(pairKeyFor(a, b));
+         if (!cd || runtime.simTime >= cd) handleElasticBounce(a, b);
+         continue;
+        }
         handleStellarImpact(p, attr);
         checkMassCollapse(attr);
        }
@@ -1419,7 +1456,7 @@ export function createSandboxDynamics(runtime){
           const rx = radial.x * ca + tang.x * sa;
           const rz = radial.z * ca + tang.z * sa;
           const rRing = orbitDist * (0.86 + rand() * 0.42);
-          const vOrb = Math.sqrt(Math.max(0.5, gUnit() * heavy.mass * Math.max(1, config.planetGrav * 0.35) / Math.max(rRing, 1.5)));
+          const vOrb = Math.sqrt(Math.max(0.5, Math.abs(gUnit()) * heavy.mass * Math.max(1, (config.planetGravityBoost || 1) * 0.35) / Math.max(rRing, 1.5)));
           const tx = -rz, tz = rx;
           spawnDebris(
            heavy.pos.x + rx * rRing,
@@ -1431,12 +1468,14 @@ export function createSandboxDynamics(runtime){
            smCol[0], smCol[1], smCol[2], 0.85 + rand() * 1.15, 0.62, 18 + rand() * 14, small.isGasOrIce ? 1 : 0
           );
          }
+         runtime.onBeforeCataclysm?.();
          attachOrBoostDebrisRing(heavy, { color: smCol, heat: 0.72, density: 0.94 });
          hideEntityVisual(small);
          small.status = 'shredded';
-         stats.shredded++;
+         stats.shredded = (stats.shredded || 0) + 1;
          spawnShockwave(small.pos, { maxRadius: Math.max(10, heavy.radius * 3.2), flashSize: 9, dur: 1.5, colorA: smCol, colorB: [0.85, 0.92, 1.0] });
          announceEvent('洛希极限 · 潮汐解体成环', `${smName} 跌入 ${heavy.name} 洛希极限被潮汐撕裂，残骸铺展为持久碎屑星环！`, 'tde', 24.0, heavy.id);
+         unlockEgg('roche-ring', `${smName} 跌入 ${heavy.name} 洛希极限化作持久行星星环！`);
          continue;
         }
        }
@@ -1497,6 +1536,62 @@ export function createSandboxDynamics(runtime){
     label: '✦ 奇点大爆炸重开',
     onClick: () => triggerPhenomenon('big-bang')
    });
+  }
+
+  // Relativistic Pulsar Bipolar Jet Sweeping: radiation push, thermal spike & civilization gamma alert
+  const alivePulsars = runtime.sim.entities.filter(e => e.alive && !e.dimensionState && e.kind === 'neutron');
+  if (alivePulsars.length > 0) {
+   const beamMaxLen = 32;
+   for (const ns of alivePulsars) {
+    let axis = ns._beamAxis;
+    if (!axis) {
+     const yaw = (ns.spinAngle || 0) + (ns.seed || 0);
+     const sT = Math.sin(0.56), cT = Math.cos(0.56);
+     axis = vD.set(-sT * Math.cos(yaw), cT, sT * Math.sin(yaw)).normalize();
+    }
+    for (const target of runtime.sim.entities) {
+     if (!target.alive || target.dimensionState || target === ns || !isLightKind(target.kind)) continue;
+     vA.copy(target.pos).sub(ns.pos);
+     const axial = vA.dot(axis);
+     const absAx = Math.abs(axial);
+     if (absAx < 3.2 || absAx > beamMaxLen) continue;
+     vB.copy(vA).addScaledVector(axis, -axial); // perpendicular offset from jet core
+     const coneR = 0.85 + absAx * 0.135 + target.radius;
+     const perpSq = vB.lengthSq();
+     if (perpSq > coneR * coneR) continue;
+     const proximity = 1 - Math.sqrt(perpSq) / coneR;
+     const falloff = (1 - absAx / beamMaxLen) * (0.45 + 0.55 * proximity);
+     const stepDt = Math.min(dtSim, 0.25);
+     if (!target.pinned) {
+      const pushDir = axial >= 0 ? 1 : -1;
+      const pushMag = (2.8 * falloff * stepDt) / Math.max(target.mass * 8, 0.12);
+      target.vel.addScaledVector(axis, pushDir * Math.min(pushMag, 1.8));
+     }
+     if (target.kind !== 'probe') {
+      target.temperature = Math.min(4200, (target.temperature || 280) + 680 * falloff * stepDt);
+      target.lavaHeat = Math.min(1.0, Math.max(target.lavaHeat || 0, 0.32 + 0.52 * falloff));
+      target.tempHold = Math.max(target.tempHold || 0, 1.8);
+      if (target.impactDir) target.impactDir.copy(ns.pos).sub(target.pos).normalize();
+     }
+     if (rand() < Math.min(0.85, 0.28 + falloff * 0.6)) {
+      const dirSign = axial >= 0 ? 1 : -1;
+      spawnDebris(
+       target.pos.x + (rand() - 0.5) * target.radius,
+       target.pos.y + (rand() - 0.5) * target.radius,
+       target.pos.z + (rand() - 0.5) * target.radius,
+       target.vel.x + axis.x * dirSign * (8 + rand() * 8),
+       target.vel.y + axis.y * dirSign * (8 + rand() * 8),
+       target.vel.z + axis.z * dirSign * (8 + rand() * 8),
+       0.62, 0.88, 1.0, 0.9 + rand() * 1.2, 0.85, 4 + rand() * 4, 1
+      );
+     }
+     const lastHit = target._lastPulsarSweep || -99;
+     if (runtime.simTime - lastHit > 3.5) {
+      target._lastPulsarSweep = runtime.simTime;
+      runtime.onPulsarBeamHit?.(ns, target, falloff);
+     }
+    }
+   }
   }
 
   stepDebris(dtSim);
@@ -1585,7 +1680,8 @@ export function createSandboxDynamics(runtime){
  // ==========================================================================
 
  let transactionDepth = 0;
- function conserved(handler,args) {
+ function conserved(handler,args,isCataclysm=true) {
+  if (isCataclysm && !transactionDepth) runtime.onBeforeCataclysm?.();
   if (!config.conservation || transactionDepth) return handler(...args);
   const checkpoint = runtime.conservation.beginTransaction();
   transactionDepth++;
@@ -1610,7 +1706,7 @@ export function createSandboxDynamics(runtime){
  function handleKilonova(...args) { return conserved(classic_handleKilonova,args); }
  function handleNeutronBlackHole(...args) { return conserved(classic_handleNeutronBlackHole,args); }
  function disruptPlanetTDE(...args) { return conserved(classic_disruptPlanetTDE,args); }
- function handleElasticBounce(...args) { return conserved(classic_handleElasticBounce,args); }
+ function handleElasticBounce(...args) { return conserved(classic_handleElasticBounce,args,false); }
  function triggerTypeIaSupernova(...args) { return conserved(classic_triggerTypeIaSupernova,args); }
  function triggerSpinBreakup(...args) { return conserved(classic_triggerSpinBreakup,args); }
  function handleGrazingStrip(...args) { return conserved(classic_handleGrazingStrip,args); }

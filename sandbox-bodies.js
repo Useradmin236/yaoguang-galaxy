@@ -564,6 +564,12 @@ export function createSandboxBodyFactory({ THREE, lightPosition, hdrBoost, LOOK,
     beamMat.uniforms.uTime.value = age;
     innerBeamMat.uniforms.uTime.value = age;
     spinGroup.rotation.y = (entity.spinAngle ?? age * 9.5) + seed;
+    // Publish live world-space relativistic jet axis (tilted by spinGroup.rotation.z = 0.56)
+    const yaw = spinGroup.rotation.y;
+    const tilt = spinGroup.rotation.z;
+    const sT = Math.sin(tilt), cT = Math.cos(tilt);
+    if (!entity._beamAxis) entity._beamAxis = new THREE.Vector3(0, 1, 0);
+    entity._beamAxis.set(-sT * Math.cos(yaw), cT, sT * Math.sin(yaw)).normalize();
     surface.scale.set(entity.radius * ox, entity.radius * oy, entity.radius * ox);
     const magScale = Math.max(0.7, entity.radius / Math.max(0.4, radius));
     magnetosphere.scale.setScalar(magScale);

@@ -32,12 +32,13 @@ function temperatureColor(k, out) {
 }
 
 export function stellarPower(source) {
+ const trans=Number.isFinite(source.dysonTransmission)?Math.max(0.05,Math.min(1,source.dysonTransmission)):1;
  const explicit=source.luminosity??source.lightPower;
- if(Number.isFinite(explicit)) return Math.max(0,explicit);
+ if(Number.isFinite(explicit)) return Math.max(0,explicit)*trans;
  const red=source.variant==='red'||source.subType==='star-red';
  const temperature=Number.isFinite(source.temperature)&&source.temperature>0?source.temperature:red?3800:12000;
  const radius=Math.max(.05,source.radius??source.baseRadius??4.8);
- return Math.min(1000,Math.pow(radius/4.8,2)*Math.pow(temperature/10000,4));
+ return Math.min(1000,Math.pow(radius/4.8,2)*Math.pow(temperature/10000,4))*trans;
 }
 
 export function createStellarLighting({lightPosition=new THREE.Vector3(),referenceDistance=40,exposure=1}={}) {

@@ -65,6 +65,13 @@ export const SANDBOX_EGGS = Object.freeze([
  { id: 'warp-drive', title: '曲速破界', desc: '通过自由数值将任意天体推破 1000 km/s 或将时间流速推过 200×' }
 ]);
 
+export const SANDBOX_WONDERS_CHALLENGES = Object.freeze([
+ { id: 'roche-ring', title: '土星之环', desc: '令卫星跌入气态巨星的洛希极限，被潮汐撕裂化成持久行星环' },
+ { id: 'dyson-ice-age', title: '戴森冰河', desc: '为恒星建成戴森云遮蔽星光，令环绕行星步入深冷结霜态' },
+ { id: 'pulsar-beam', title: '灯塔扫射', desc: '令脉冲星的相对论双极喷流直接扫过一颗行星或彗星' },
+ { id: 'night-lights', title: '微光文明', desc: '在恒星宜居带内守护一颗岩质世界，见证其夜面点亮文明灯火' }
+]);
+
 export function computeEraTag(planetPos, aliveStars) {
  if (!aliveStars || aliveStars.length < 3) return null;
  let flux = 0;

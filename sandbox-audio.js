@@ -6,7 +6,9 @@ export function createSandboxAudio() {
  let master = null;
  let droneOsc = null;
  let droneSub = null;
+ let droneFilter = null;
  let droneGain = null;
+ let stopTimer = null;
  let enabled = false;
 
  function ensureContext() {
@@ -27,10 +29,11 @@ export function createSandboxAudio() {
 
  function startDrone() {
   if (!ctx || !master || droneOsc) return;
+  if (stopTimer) { clearTimeout(stopTimer); stopTimer = null; }
   try {
-   const filter = ctx.createBiquadFilter();
-   filter.type = 'lowpass';
-   filter.frequency.value = 145;
+   droneFilter = ctx.createBiquadFilter();
+   droneFilter.type = 'lowpass';
+   droneFilter.frequency.value = 145;
    droneGain = ctx.createGain();
    droneGain.gain.value = 0.0001;
    droneGain.gain.exponentialRampToValueAtTime(0.085, ctx.currentTime + 0.9);
@@ -42,9 +45,9 @@ export function createSandboxAudio() {
    droneSub.type = 'triangle';
    droneSub.frequency.value = 82.4;
 
-   droneOsc.connect(filter);
-   droneSub.connect(filter);
-   filter.connect(droneGain);
+   droneOsc.connect(droneFilter);
+   droneSub.connect(droneFilter);
+   droneFilter.connect(droneGain);
    droneGain.connect(master);
    droneOsc.start();
    droneSub.start();
@@ -52,21 +55,26 @@ export function createSandboxAudio() {
  }
 
  function stopDrone() {
+  if (stopTimer) { clearTimeout(stopTimer); stopTimer = null; }
   if (!droneOsc) return;
   try {
    const now = ctx ? ctx.currentTime : 0;
-   if (droneGain && ctx) {
-    droneGain.gain.cancelScheduledValues(now);
-    droneGain.gain.setTargetAtTime(0.0001, now, 0.12);
-   }
-   const o1 = droneOsc, o2 = droneSub;
+   const o1 = droneOsc, o2 = droneSub, flt = droneFilter, gn = droneGain;
    droneOsc = null;
    droneSub = null;
+   droneFilter = null;
    droneGain = null;
-   setTimeout(() => {
+   if (gn && ctx) {
+    gn.gain.cancelScheduledValues(now);
+    gn.gain.setTargetAtTime(0.0001, now, 0.08);
+   }
+   stopTimer = setTimeout(() => {
+    stopTimer = null;
     try { o1.stop(); o1.disconnect(); } catch {}
     try { o2.stop(); o2.disconnect(); } catch {}
-   }, 360);
+    try { flt?.disconnect(); } catch {}
+    try { gn?.disconnect(); } catch {}
+   }, 320);
   } catch {}
  }
 
@@ -152,6 +160,16 @@ export function createSandboxAudio() {
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
     osc.connect(g); g.connect(master);
     osc.start(now); osc.stop(now + 0.55);
+   } else if (kind === 'pulsar-beam') {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(880, now);
+    osc.frequency.exponentialRampToValueAtTime(340, now + 0.24);
+    g.gain.setValueAtTime(0.08 * amp, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
+    osc.connect(g); g.connect(master);
+    osc.start(now); osc.stop(now + 0.28);
    } else if (kind === 'wormhole' || kind === 'whitehole') {
     const osc = ctx.createOscillator();
     const g = ctx.createGain();

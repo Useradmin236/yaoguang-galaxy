@@ -98,7 +98,8 @@ export function createSandboxWonders({
    uniforms: {
     uTime: { value: 0 },
     uProgress: { value: 0 },
-    uPhase: { value: phaseOffset }
+    uPhase: { value: phaseOffset },
+    uOpen: { value: 0 }
    },
    vertexShader: `
     varying vec2 vPos;
@@ -109,7 +110,7 @@ export function createSandboxWonders({
    fragmentShader: `
     precision highp float;
     varying vec2 vPos;
-    uniform float uTime, uProgress, uPhase;
+    uniform float uTime, uProgress, uPhase, uOpen;
     void main(){
      float ang = fract((atan(vPos.y, vPos.x) / 6.2831853) + 1.0 + uPhase);
      float buildMask = 1.0 - smoothstep(max(0.01, uProgress - 0.06), uProgress + 0.01, ang);
@@ -120,26 +121,45 @@ export function createSandboxWonders({
      float seg = smoothstep(0.14, 0.28, abs(sin(ang * 144.0)));
      float pulse = 0.65 + 0.35 * sin(ang * 25.1327 - uTime * 3.8 + uPhase * 6.2831);
      float buildTip = exp(-pow((ang - uProgress) / 0.038, 2.0)) * step(uProgress, 0.995);
-     vec3 baseCol = mix(vec3(0.32, 0.88, 1.0), vec3(1.0, 0.80, 0.36), 0.45 + 0.55 * pulse);
+     vec3 closedCol = mix(vec3(0.32, 0.88, 1.0), vec3(1.0, 0.80, 0.36), 0.45 + 0.55 * pulse);
+     vec3 openCol = mix(vec3(0.46, 0.80, 1.0), vec3(0.76, 0.94, 1.0), pulse);
+     vec3 baseCol = mix(closedCol, openCol, uOpen);
      vec3 col = baseCol * (0.92 + 0.52 * seg) + vec3(1.3, 1.22, 0.95) * buildTip * 1.4;
-     float alpha = radialEdge * buildMask * (0.56 + 0.44 * seg) + buildTip * 0.72;
+     float alpha = radialEdge * buildMask * (0.56 + 0.44 * seg) * mix(1.0, 0.54, uOpen) + buildTip * 0.72;
      gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.96));
     }`
   });
  }
 
- function deployDysonSwarm(starEntity) {
-  if (!starEntity || !starEntity.alive) return { ok: false, reason: 'no-star' };
+ function deployDysonSwarm(starEntity, { silent = false, progress = null, open = false } = {}) {
+  if (!starEntity || !starEntity.alive || starEntity.kind !== 'star') return { ok: false, reason: 'no-star' };
   const existing = dysonSwarms.get(starEntity.id);
   if (existing) {
-   existing.progress = Math.min(1, existing.progress + 0.35);
-   onAudio('dyson', 0.85);
-   onEvent(
-    '☉ 戴森云扩建提速',
-    `${starEntity.name} 戴森云装配进度推进至 ${Math.round(existing.progress * 100)}%`,
-    'info'
-   );
-   return { ok: true, id: starEntity.id, progress: existing.progress, boosted: true };
+   if (existing.progress >= 0.99 && progress === null) {
+    existing.open = !existing.open;
+    if (!silent) {
+     onAudio('dyson', 0.78);
+     onEvent(
+      existing.open ? '☉ 戴森帆阵展开释放' : '☉ 戴森帆阵合拢集能',
+      existing.open
+       ? `${starEntity.name} 集能帆已转为透射姿态，恒星光度与宜居带恢复释放`
+       : `${starEntity.name} 集能帆重新合拢遮蔽 72% 辐射，星系步入深冷集能态`,
+      'info'
+     );
+    }
+    return { ok: true, id: starEntity.id, progress: existing.progress, open: existing.open, toggled: true };
+   }
+   existing.progress = Math.min(1, progress !== null ? progress : existing.progress + 0.35);
+   if (progress !== null) existing.open = !!open;
+   if (!silent) {
+    onAudio('dyson', 0.85);
+    onEvent(
+     '☉ 戴森云扩建提速',
+     `${starEntity.name} 戴森云装配进度推进至 ${Math.round(existing.progress * 100)}%`,
+     'info'
+    );
+   }
+   return { ok: true, id: starEntity.id, progress: existing.progress, open: existing.open, boosted: true };
   }
 
   const group = new THREE.Group();
@@ -183,6 +203,8 @@ export function createSandboxWonders({
   const posAttr = new THREE.BufferAttribute(positions, 3);
   swarmGeo.setAttribute('position', posAttr);
   swarmGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const initProgress = progress !== null ? Math.min(1, Math.max(0.05, Number(progress) || 0.08)) : 0.08;
+  swarmGeo.setDrawRange(0, Math.max(8, Math.floor(count * initProgress)));
   const swarmMat = new THREE.PointsMaterial({
    size: isLowPower() ? 0.56 : 0.74,
    vertexColors: true,
@@ -206,18 +228,41 @@ export function createSandboxWonders({
    posAttr,
    orbitData,
    count,
-   progress: 0.08,
+   progress: initProgress,
+   open: !!open,
    age: 0,
-   completedAnnounced: false
+   completedAnnounced: initProgress >= 0.99
   };
   dysonSwarms.set(starEntity.id, rec);
-  onAudio('dyson', 1.0);
-  onEvent(
-   '☉ 戴森云工程启动',
-   `已围绕 ${starEntity.name} 部署 3 层集能环带与 ${count} 座反光帆阵，开始汲取恒星辐射能`,
-   'info'
-  );
-  return { ok: true, id: starEntity.id, progress: rec.progress };
+  if (!silent) {
+   onAudio('dyson', 1.0);
+   onEvent(
+    '☉ 戴森云工程启动',
+    `已围绕 ${starEntity.name} 部署 3 层集能环带与 ${count} 座反光帆阵，开始遮蔽并汲取恒星辐射能`,
+    'info'
+   );
+  }
+  return { ok: true, id: starEntity.id, progress: rec.progress, open: rec.open };
+ }
+
+ function getDysonTransmission(starId) {
+  const rec = dysonSwarms.get(starId);
+  if (!rec) return 1.0;
+  const capture = rec.open ? 0.14 : 0.72;
+  return Math.max(0.24, 1.0 - capture * rec.progress);
+ }
+
+ function getDysonInfo(starId) {
+  const rec = dysonSwarms.get(starId);
+  if (!rec) return null;
+  const transmission = getDysonTransmission(starId);
+  return {
+   starId: rec.starId,
+   progress: rec.progress,
+   open: rec.open,
+   transmission,
+   capturedPct: Math.round((1 - transmission) * 100)
+  };
  }
 
  function disposeDysonRecord(rec) {
@@ -273,7 +318,7 @@ export function createSandboxWonders({
   });
  }
 
- function placeChronoField(pos, { mode = 'slow', radius = 19.5 } = {}) {
+ function placeChronoField(pos, { mode = 'slow', radius = 19.5, silent = false } = {}) {
   if (chronoFields.length >= 3) {
    const oldest = chronoFields.shift();
    oldest.group.removeFromParent();
@@ -317,14 +362,16 @@ export function createSandboxWonders({
    age: 0
   };
   chronoFields.push(rec);
-  onAudio(isFast ? 'chrono-fast' : 'chrono-slow', 1.0);
-  onEvent(
-   isFast ? '⏳ 时空加速场展开' : '⏳ 时空滞留场展开',
-   isFast
-    ? `半径 ${radius.toFixed(0)} 区域进入 ${timeScale}× 时间跃迁加速`
-    : `半径 ${radius.toFixed(0)} 区域进入 ${timeScale}× 相对论时间减速`,
-   'info'
-  );
+  if (!silent) {
+   onAudio(isFast ? 'chrono-fast' : 'chrono-slow', 1.0);
+   onEvent(
+    isFast ? '◷ 时空加速场展开' : '◷ 时空滞留场展开',
+    isFast
+     ? `半径 ${radius.toFixed(0)} 区域进入 ${timeScale}× 时间跃迁加速`
+     : `半径 ${radius.toFixed(0)} 区域进入 ${timeScale}× 相对论时间减速`,
+    'info'
+   );
+  }
   return rec;
  }
 
@@ -353,10 +400,13 @@ export function createSandboxWonders({
  // UPDATE & LIFECYCLE
  // ==========================================================================
  function update(simDt, realDt) {
+  const running = simDt > 0;
+  const effDt = running ? Math.min(Math.max(realDt, 0.004), 0.08) : 0;
+
   // 1. Gravitational waves
   for (let i = gwWaves.length - 1; i >= 0; i--) {
    const w = gwWaves[i];
-   w.age += Math.max(realDt, 0.004);
+   if (running) w.age += effDt;
    const p = w.age / w.duration;
    if (p >= 1) {
     w.mesh.removeFromParent();
@@ -378,39 +428,42 @@ export function createSandboxWonders({
 
    for (const [starId, rec] of Array.from(dysonSwarms.entries())) {
     const star = byId.get(starId);
-    if (!star || !star.alive) {
+    if (!star || !star.alive || star.kind !== 'star') {
      const lastPos = rec.group.position.clone();
      disposeDysonRecord(rec);
      dysonSwarms.delete(starId);
      onDysonCollapse(rec.starName, lastPos);
      continue;
     }
-    rec.age += realDt;
-    const prevProg = rec.progress;
-    rec.progress = Math.min(1, rec.progress + realDt * 0.11);
-    if (prevProg < 1 && rec.progress >= 1 && !rec.completedAnnounced) {
-     rec.completedAnnounced = true;
-     onEvent('☉ 戴森云全面竣工', `${star.name} 已进入卡尔达肖夫 II 型恒星能量捕获态`, 'info');
+    if (running) {
+     rec.age += effDt;
+     const prevProg = rec.progress;
+     rec.progress = Math.min(1, rec.progress + effDt * 0.11);
+     if (prevProg < 1 && rec.progress >= 1 && !rec.completedAnnounced) {
+      rec.completedAnnounced = true;
+      onEvent('☉ 戴森云全面竣工', `${star.name} 进入 II 型恒星集能态（遮蔽 72% 光度），再点恒星可切换帆阵开合`, 'info');
+     }
     }
     rec.group.position.copy(star.pos);
     const baseR = Math.max(2.2, star.radius);
+    const openVal = rec.open ? 1.0 : 0.0;
     for (let k = 0; k < rec.rings.length; k++) {
      const r = rec.rings[k];
-     r.mesh.scale.setScalar(baseR * r.cfg.scale);
-     r.mesh.rotation.y += realDt * r.cfg.speed;
+     r.mesh.scale.setScalar(baseR * r.cfg.scale * (rec.open ? 1.08 : 1.0));
+     if (running) r.mesh.rotation.y += effDt * r.cfg.speed;
      r.mat.uniforms.uTime.value = rec.age;
      r.mat.uniforms.uProgress.value = rec.progress;
+     r.mat.uniforms.uOpen.value = openVal;
     }
 
     const activeCount = Math.max(8, Math.floor(rec.count * rec.progress));
+    rec.swarmGeo.setDrawRange(0, activeCount);
+    rec.swarmMat.opacity = rec.open ? 0.56 : 0.94;
     const arr = rec.posAttr.array;
     const od = rec.orbitData;
-    for (let i = 0; i < rec.count; i++) {
-     if (i >= activeCount) {
-      arr[i * 3] = 0; arr[i * 3 + 1] = 0; arr[i * 3 + 2] = 0;
-      continue;
-     }
-     const r = baseR * od[i * 4];
+    const rSpread = rec.open ? 1.12 : 1.0;
+    for (let i = 0; i < activeCount; i++) {
+     const r = baseR * od[i * 4] * rSpread;
      const inc = od[i * 4 + 1];
      const asc = od[i * 4 + 2];
      const ang = od[i * 4 + 3] + rec.age * (0.55 + (i % 7) * 0.09);
@@ -430,9 +483,20 @@ export function createSandboxWonders({
   // 3. Chrono fields
   for (let i = 0; i < chronoFields.length; i++) {
    const cf = chronoFields[i];
-   cf.age += realDt;
+   if (running) {
+    cf.age += effDt;
+    cf.eqRing.rotation.y += effDt * (cf.mode === 'fast' ? 0.9 : -0.25);
+   }
    cf.mat.uniforms.uTime.value = cf.age;
-   cf.eqRing.rotation.z += realDt * (cf.mode === 'fast' ? 0.9 : -0.25);
+  }
+ }
+
+ function clearChronoFields() {
+  while (chronoFields.length) {
+   const cf = chronoFields.pop();
+   cf.group.removeFromParent();
+   cf.mat.dispose();
+   cf.ringMat.dispose();
   }
  }
 
@@ -444,11 +508,43 @@ export function createSandboxWonders({
   }
   for (const rec of dysonSwarms.values()) disposeDysonRecord(rec);
   dysonSwarms.clear();
-  while (chronoFields.length) {
-   const cf = chronoFields.pop();
-   cf.group.removeFromParent();
-   cf.mat.dispose();
-   cf.ringMat.dispose();
+  clearChronoFields();
+ }
+
+ function capture() {
+  return {
+   dysonSwarms: Array.from(dysonSwarms.values()).map(r => ({
+    starId: r.starId,
+    progress: r.progress,
+    open: !!r.open
+   })),
+   chronoFields: chronoFields.map(c => ({
+    pos: [c.pos.x, c.pos.y, c.pos.z],
+    mode: c.mode,
+    radius: c.radius
+   }))
+  };
+ }
+
+ function restore(state, entities = []) {
+  reset();
+  if (!state) return;
+  const byId = new Map();
+  for (const e of entities) byId.set(e.id, e);
+  for (const d of state.dysonSwarms || []) {
+   const st = byId.get(d.starId);
+   if (st && st.alive && st.kind === 'star') {
+    deployDysonSwarm(st, { silent: true, progress: d.progress, open: !!d.open });
+   }
+  }
+  for (const c of state.chronoFields || []) {
+   if (Array.isArray(c.pos) && c.pos.length === 3 && c.pos.every(Number.isFinite)) {
+    placeChronoField(new THREE.Vector3(c.pos[0], c.pos[1], c.pos[2]), {
+     mode: c.mode === 'fast' ? 'fast' : 'slow',
+     radius: Number.isFinite(c.radius) && c.radius > 1 ? c.radius : 19.5,
+     silent: true
+    });
+   }
   }
  }
 
@@ -458,7 +554,9 @@ export function createSandboxWonders({
    dysonSwarms: Array.from(dysonSwarms.values()).map(r => ({
     starId: r.starId,
     starName: r.starName,
-    progress: +r.progress.toFixed(2)
+    progress: +r.progress.toFixed(2),
+    open: !!r.open,
+    transmission: +getDysonTransmission(r.starId).toFixed(2)
    })),
    chronoFields: chronoFields.map(c => ({
     pos: [c.pos.x, c.pos.y, c.pos.z],
@@ -481,9 +579,14 @@ export function createSandboxWonders({
  return {
   spawnGravitationalWave,
   deployDysonSwarm,
+  getDysonTransmission,
+  getDysonInfo,
   placeChronoField,
   timeScaleAt,
   hasChronoFields: () => chronoFields.length > 0,
+  clearChronoFields,
+  capture,
+  restore,
   update,
   reset,
   getState,

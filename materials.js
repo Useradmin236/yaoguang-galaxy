@@ -259,14 +259,14 @@ void main(){
 #include <colorspace_fragment>
 }`});}
 
-export function coronaMaterial(){return new THREE.ShaderMaterial({side:THREE.BackSide,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,uniforms:{uTime:{value:0},uHdr:hdrBoost},vertexShader:vertex,fragmentShader:`
-varying vec3 vLocal;varying vec3 vNormal;varying vec3 vWorld;uniform float uTime,uHdr;${noise}
+export function coronaMaterial(){return new THREE.ShaderMaterial({side:THREE.BackSide,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,uniforms:{uTime:{value:0},uHdr:hdrBoost,uCenter:{value:new THREE.Vector3(0,0,0)},uRadii:{value:new THREE.Vector3(5.1,4.85,5.1)}},vertexShader:vertex,fragmentShader:`
+varying vec3 vLocal;varying vec3 vNormal;varying vec3 vWorld;uniform float uTime,uHdr;uniform vec3 uCenter,uRadii;${noise}
 void main(){
  vec3 p=normalize(vLocal),viewDirection=normalize(vWorld-cameraPosition);
  // Distance to the actual oblate photosphere in ray space keeps the inner
- // corona attached to the limb from every camera angle, including close-up.
- vec3 radii=vec3(5.1,4.85,5.1);
- vec3 origin=cameraPosition/radii,ray=viewDirection/radii;
+ // corona attached to the limb from every camera angle, including close-up and N-body drift.
+ vec3 radii=max(uRadii,vec3(.5));
+ vec3 origin=(cameraPosition-uCenter)/radii,ray=viewDirection/radii;
  float nearest=-dot(origin,ray)/dot(ray,ray);
  float altitude=max(length(origin+ray*nearest)-1.,0.);
  float mu=abs(dot(normalize(vNormal),-viewDirection));

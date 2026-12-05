@@ -171,7 +171,7 @@ export function createSandboxWeapons({THREE,parent,camera,getEntities=()=>[],get
   onEvent('光粒发射','蓝白光核已出膛 · 能级 '+p.energy.toFixed(1),'info');return p.id;
  }
  function particlePose(p){worldPose(p.mesh,p.pos,new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,0,-1),p.vel.clone().normalize()));}
- function placePortal(position,normal=new THREE.Vector3(1,0,0),{radius=5,quaternion=null}={}){
+ function placePortal(position,normal=new THREE.Vector3(1,0,0),{radius=5,quaternion=null,silent=false}={}){
   assertOpen();if(normal.lengthSq()<EPS||!(radius>0))throw new RangeError('Portal normal/radius must be nonzero');
   if(portals.length>=2){for(const p of portals)removeTree(p.group);portals.length=0;}
   const isB=portals.length===1;
@@ -182,9 +182,9 @@ export function createSandboxWeapons({THREE,parent,camera,getEntities=()=>[],get
   root.add(group);worldPose(group,position,q);
   const p={pos:position.clone(),normal:axisZ.clone().applyQuaternion(q),radius,group,material,quaternion:q,pulse:0};portals.push(p);
   if(portals.length===2)for(let i=0;i<2;i++){const far=portals[1-i].normal;portals[i].material.uniforms.uPhase.value=.5+Math.atan2(far.z,far.x)/(Math.PI*2);}
-  onEvent(portals.length===2?'虫洞已连通':'虫洞 A 已落位',portals.length===2?'物质与光粒可从另一端沿对应方向穿出，动能保持。':'再次点选空间，安放另一端。','info');return p;
+  if(!silent)onEvent(portals.length===2?'虫洞已连通':'虫洞 A 已落位',portals.length===2?'物质与光粒可从另一端沿对应方向穿出，动能保持。':'再次点选空间，安放另一端。','info');return p;
  }
- function placeWhiteHole(position,{radius=4.6,strength=420}={}){
+ function placeWhiteHole(position,{radius=4.6,strength=420,silent=false}={}){
   assertOpen();
   if(whiteHoles.length>=3)removeTree(whiteHoles.shift().group);
   const group=new THREE.Group();group.name='White hole fountain';
@@ -196,7 +196,7 @@ export function createSandboxWeapons({THREE,parent,camera,getEntities=()=>[],get
   root.add(group);worldPose(group,position);
   const wh={id:++serial,pos:position.clone(),radius,strength,group,material:mat,age:0,emitClock:0};
   whiteHoles.push(wh);
-  onEvent('白洞喷泉开启','斥力奇点已注入深空，持续向外喷涌蓝白物质流并推开周围天体。','slingshot');
+  if(!silent)onEvent('白洞喷泉开启','斥力奇点已注入深空，持续向外喷涌蓝白物质流并推开周围天体。','slingshot');
   return wh;
  }
  function planMotion(object,start,end,dt){
@@ -228,6 +228,7 @@ export function createSandboxWeapons({THREE,parent,camera,getEntities=()=>[],get
   if(!plan.crossing)return false;
   const c=plan.crossing;object.vel.copy(c.velocity);previous.copy(object.pos);object.prevPos?.copy(object.pos);
   if(object.history)object.history.length=0;
+  if(object.visual?.history)object.visual.history.length=0;
   object.portalTransits=(object.portalTransits||0)+1;transitCount++;
   portals[c.i].pulse=portals[1-c.i].pulse=1;
   onTransit(object,{entry:portals[c.i],exit:portals[1-c.i],entryPosition:c.hit.clone(),exitPosition:c.exit.clone(),fraction:c.t,rotation:c.rotation.clone()});

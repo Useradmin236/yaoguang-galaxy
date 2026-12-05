@@ -1,7 +1,7 @@
 // Observatory-aligned sandbox panels: quiet cold-silver instrument language,
 // grouped dock capsules, featured spawn catalog, and collapsible body inspector.
 import { SPAWN_CATALOG } from './sandbox-bodies.js';
-import { SANDBOX_SCENARIOS, SANDBOX_PHENOMENA, SANDBOX_EGGS } from './sandbox-scenarios.js';
+import { SANDBOX_SCENARIOS, SANDBOX_PHENOMENA, SANDBOX_EGGS, SANDBOX_WONDERS_CHALLENGES } from './sandbox-scenarios.js';
 import { getWorldEcology } from './world-ecologies.js';
 
 const FEATURED_SPAWN_IDS = new Set([
@@ -311,6 +311,7 @@ export function createDock(config) {
     <button id="sb-breakup-btn" type="button" class="sb-law-chip sb-law-breakup" aria-pressed="true" title="关闭后所有天体免疫超临界自转解体、洛希撕裂与撞击粉碎">临界解体：开</button>
     <button id="sb-conservation-btn" type="button" class="sb-law-chip" aria-pressed="false" title="开启后真实质量、动量与热能随残骸回拢新生">物质守恒</button>
     <div class="sb-laws-snap">
+     <button id="sb-snap-rewind" type="button" class="sb-law-chip" disabled title="快捷键 Z · 黑匣子瞬时回溯至上一自动记录点（不占手动快照槽）">⟲ 回溯</button>
      <button id="sb-snap-save" type="button" class="sb-law-chip" title="保存当前全部天体位置、速度与参数快照">保存快照</button>
      <button id="sb-snap-load" type="button" class="sb-law-chip" disabled title="一键回到上次保存的阵型快照">回滚</button>
      <button id="sb-snap-export" type="button" class="sb-law-chip" title="导出当前宇宙场景为 .json 存档文件">↓ 导出</button>
@@ -326,8 +327,9 @@ export function createDock(config) {
    <div class="sb-scen-row">
     <span class="sb-drawer-label">预设剧本</span>
     <div class="sb-scen-list" role="group" aria-label="一键切换宇宙剧本">${scenarioChipsHtml}</div>
-    <span id="sb-egg-badge" class="sb-egg-badge" title="">✦ 彩蛋 0 / ${SANDBOX_EGGS.length}</span>
+    <button id="sb-egg-badge" type="button" class="sb-egg-badge" aria-expanded="false" title="点击展开天文实验手记与彩蛋线索">✦ 手记 0 / ${SANDBOX_EGGS.length + SANDBOX_WONDERS_CHALLENGES.length}</button>
    </div>
+   <div id="sb-egg-panel" class="sb-egg-panel" hidden></div>
    <div class="sb-scen-row">
     <span class="sb-drawer-label">瞬发天象</span>
     <div class="sb-phen-list" role="group" aria-label="手动触发宇宙天象">${phenomChipsHtml}</div>
@@ -401,7 +403,7 @@ export function createDock(config) {
       <div class="sb-more-sec">
        <span class="sb-more-lbl">辅助与环境</span>
        <div class="sb-more-toggles">
-        <button id="sb-overlay-btn" type="button" class="sb-chip" aria-pressed="false" title="显示洛希极限圈、共同质心、速度矢量与顶部统计读数">辅助线</button>
+        <button id="sb-overlay-btn" type="button" class="sb-chip" aria-pressed="false" title="显示多星合成宜居带、选中天体希尔球、洛希极限圈、共同质心、速度矢量与顶部统计">辅助线</button>
         <button id="sb-bullet-btn" type="button" class="sb-chip" aria-pressed="true" title="大爆炸/碰撞瞬间自动触发慢动作">碰撞慢镜</button>
         <button id="sb-audio-btn" type="button" class="sb-act" aria-pressed="false" title="开启或关闭程序化深空宇宙音效">♪ 音效</button>
        </div>

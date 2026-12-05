@@ -10,6 +10,7 @@ export function createWeaponControls({
  clearSlingshotPreview = () => {},
  getTilt = () => 0,
  getChronoMode = () => 'slow',
+ getDysonInfo = () => null,
  onLaunch = () => {}
 }) {
  const preview = new THREE.Group(); parent.add(preview); preview.visible = false;
@@ -109,8 +110,12 @@ export function createWeaponControls({
   if (!(tool === 'slingshot' && down)) {
    let label = names[tool] || '';
    if (tool === 'chrono') label = getChronoMode() === 'fast' ? '时空加速场 (2.6×) · 点击投放' : '时空滞留场 (0.16×) · 点击投放';
-   else if (tool === 'dyson' && entity) label += ` · ${entity.name}`;
-   else if (tool === 'particle' && entity) label += ` · ${entity.name}`;
+   else if (tool === 'dyson' && entity) {
+    const info = getDysonInfo(entity.id);
+    label = info && info.progress >= 0.99
+     ? `戴森云 · ${entity.name} · 点击${info.open ? '合拢集能' : '展开释放'}`
+     : `${label} · ${entity.name}`;
+   } else if (tool === 'particle' && entity) label += ` · ${entity.name}`;
    hud.textContent = label;
   }
   return true;
@@ -140,7 +145,7 @@ export function createWeaponControls({
 
  function pointerUp(e) {
   if (!tool || !down || down.id !== e.pointerId) return false;
-  if (e.type === 'pointercancel') { down = null; clearSlingshotPreview(); return true; }
+  if (e.type === 'pointercancel') { down = null; line.visible = false; clearSlingshotPreview(); return true; }
   aim(e.clientX, e.clientY);
   if (tool === 'particle') {
    const energy = 1 + Math.min(3, (performance.now() - down.time) / 650);

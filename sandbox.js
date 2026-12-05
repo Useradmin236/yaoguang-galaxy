@@ -16,6 +16,7 @@ import {
  SANDBOX_SCENARIOS,
  SANDBOX_PHENOMENA,
  SANDBOX_EGGS,
+ SANDBOX_WONDERS_CHALLENGES,
  computeEraTag,
  applySandboxScenario
 } from './sandbox-scenarios.js';
@@ -104,6 +105,7 @@ export function createCosmicSandbox({
  const MAX_EVENT_LOG = 40;
 
  const unlockedEggs = new Set();
+ const unlockedChallenges = new Set();
  let voidPrompted = false;
  let threeBodyActive = false;
 
@@ -174,8 +176,16 @@ export function createCosmicSandbox({
   new THREE.Vector4(0, 0, 0, 0),
   new THREE.Vector4(0, 0, 0, 0)
  ];
+ const starUniforms = [
+  new THREE.Vector4(0, 0, 0, 1),
+  new THREE.Vector4(0, 0, 0, 0),
+  new THREE.Vector4(0, 0, 0, 0),
+  new THREE.Vector4(0, 0, 0, 0)
+ ];
  const gridUniforms = {
   uWells: { value: wellUniforms },
+  uStars: { value: starUniforms },
+  uShowHZ: { value: 0 },
   uGwOrigin: { value: new THREE.Vector3() },
   uGwRadius: { value: 0 },
   uGwAmp: { value: 0 },
@@ -225,7 +235,8 @@ export function createCosmicSandbox({
    precision highp float;
    varying vec2 vXZ;
    varying float vMaxWell,vMinDist,vGwGlow;
-   uniform float uStrength,uHdr;
+   uniform vec4 uStars[4];
+   uniform float uShowHZ,uStrength,uHdr;
    uniform vec3 uColor,uAccent;
    void main(){
     float dist=length(vXZ);
@@ -247,11 +258,30 @@ export function createCosmicSandbox({
     float clearCore=smoothstep(3.8,9.8,vMinDist);
     float baseVis=(.034+vMaxWell*.25+vGwGlow*.48)*radialFade*uStrength*clearCore;
     float polarVis=(polarRing*(.12+.09*isMajor)+axisLine*.11)*radialFade*clearCore*uStrength;
+    // Live multi-star composite Habitable Zone isotherm band (250 K ~ 315 K, restrained star-chart aesthetic)
+    float hzAlpha=0.;
+    vec3 hzCol=vec3(.34,.78,.74);
+    if(uShowHZ>.01){
+     float flux=0.;
+     for(int i=0;i<4;i++){
+      float lum=uStars[i].w;
+      if(lum<=.001)continue;
+      float sd=max(length(vXZ-uStars[i].xz),6.);
+      flux+=lum*(3400./(sd*sd));
+     }
+     float tempK=flux>.0001?285.*pow(flux,.25):45.;
+     float band=smoothstep(318.,308.,tempK)*smoothstep(246.,256.,tempK);
+     float innerRim=exp(-pow((tempK-315.)/2.3,2.));
+     float outerRim=exp(-pow((tempK-250.)/2.3,2.));
+     float gridAccent=band*cartLine*.085;
+     hzAlpha=(band*.038+(innerRim+outerRim)*.115+gridAccent)*uShowHZ*radialFade*clearCore*uStrength;
+     hzCol=mix(vec3(.36,.74,.86),vec3(.38,.82,.68),smoothstep(250.,315.,tempK));
+    }
     vec3 baseCol=mix(uColor,uAccent,clamp(vMaxWell*.78,0.,1.));
     baseCol=mix(baseCol,vec3(.88,.76,1.),clamp(vGwGlow*.85,0.,1.));
     vec3 polarCol=mix(vec3(.62,.86,1.),uAccent,isMajor*.55);
-    float totalAlpha=clamp(cartLine*baseVis+polarVis,0.,1.);
-    vec3 col=(baseCol*(cartLine*baseVis)+polarCol*polarVis)/max(totalAlpha,.001)*mix(.88,1.18,uHdr);
+    float totalAlpha=clamp(cartLine*baseVis+polarVis+hzAlpha,0.,1.);
+    vec3 col=(baseCol*(cartLine*baseVis)+polarCol*polarVis+hzCol*hzAlpha)/max(totalAlpha,.001)*mix(.86,1.08,uHdr);
     gl_FragColor=vec4(col,totalAlpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -679,6 +709,14 @@ export function createCosmicSandbox({
  );
  overlaysGroup.add(captureRing);
 
+ // Selected planet Hill Sphere capture ring (paired with Roche limit when overlays are enabled)
+ const hillSphereRing = new THREE.LineSegments(
+  new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(rocheRingPts, 3)),
+  new THREE.LineBasicMaterial({ color: 0x6dd6c8, transparent: true, opacity: 0.72, depthWrite: false, blending: THREE.AdditiveBlending })
+ );
+ hillSphereRing.visible = false;
+ overlaysGroup.add(hillSphereRing);
+
  const baryLinkGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(6), 3));
  const baryLink = new THREE.Line(
   baryLinkGeo,
@@ -846,6 +884,7 @@ export function createCosmicSandbox({
   elasticBounces: 0,
   grazingStrips: 0,
   ringsFormed: 0,
+  shredded: 0,
   moonsBorn: 0,
   chthonianStrips: 0,
   spawned: 0,
@@ -888,7 +927,8 @@ export function createCosmicSandbox({
    if (!st.alive || st === exclude) continue;
    if (st.kind !== 'star' && st.kind !== 'white-dwarf') continue;
    const d = Math.max(pos.distanceTo(st.pos), st.radius + 2.5);
-   const lum = st.kind === 'white-dwarf' ? 0.35 : (st.mass / STAR_MASS);
+   const trans = (st.kind === 'star' && typeof wonders !== 'undefined' && wonders) ? wonders.getDysonTransmission(st.id) : 1.0;
+   const lum = (st.kind === 'white-dwarf' ? 0.35 : (st.mass / STAR_MASS)) * trans;
    flux += lum * (3400 / (d * d));
   }
   if (flux <= 1e-4) return 45;
@@ -951,13 +991,17 @@ export function createCosmicSandbox({
  }
 
  function unlockEgg(id, customDetail = null, action = null) {
-  const def = SANDBOX_EGGS.find(x => x.id === id);
+  const eggDef = SANDBOX_EGGS.find(x => x.id === id);
+  const chalDef = eggDef ? null : SANDBOX_WONDERS_CHALLENGES.find(x => x.id === id);
+  const def = eggDef || chalDef;
   if (!def) return false;
-  const first = !unlockedEggs.has(id);
-  unlockedEggs.add(id);
+  const bucket = eggDef ? unlockedEggs : unlockedChallenges;
+  const first = !bucket.has(id);
+  bucket.add(id);
   if (first || action) {
-   showBanner(`★ 彩蛋 · ${def.title}`, customDetail || def.desc, 'egg', action);
-   pushEventLog(`★ 彩蛋 · ${def.title}`, customDetail || def.desc, 'egg', null);
+   const prefix = eggDef ? '★ 彩蛋' : '✦ 奇观手记';
+   showBanner(`${prefix} · ${def.title}`, customDetail || def.desc, 'egg', action);
+   pushEventLog(`${prefix} · ${def.title}`, customDetail || def.desc, 'egg', null);
    updateDockUI();
   }
   return first;
@@ -1123,6 +1167,42 @@ export function createCosmicSandbox({
   return true;
  }
 
+ function disposeDynamicEntity(e) {
+  if (!e || e.isOriginal) return;
+  removeImpactRing(e);
+  if (e.dynVisual) {
+   dynamicGroup.remove(e.dynVisual.root);
+   e.dynVisual.dispose();
+   e.dynVisual = null;
+  }
+  if (e.trail) {
+   dynamicGroup.remove(e.trail);
+   e.trail.geometry.dispose();
+   e.trail.material.dispose();
+   e.trail = null;
+  }
+  if (e.labelEl) {
+   e.labelEl.remove();
+   e.labelEl = null;
+  }
+ }
+
+ function gcDeadDynamicEntities() {
+  if (!sim) return;
+  let removed = false;
+  for (let i = sim.entities.length - 1; i >= 0; i--) {
+   const e = sim.entities[i];
+   if (e.isOriginal || e.alive) continue;
+   if ((e.trailFade ?? 0) > 0.02 && sim.entities.length < MAX_ALIVE_BODIES + 14) continue;
+   disposeDynamicEntity(e);
+   sim.entities.splice(i, 1);
+   removed = true;
+  }
+  if (removed && Array.isArray(sim.planets)) {
+   sim.planets = sim.planets.filter(e => e.isOriginal || sim.entities.includes(e));
+  }
+ }
+
  function clearDynamicEntities() {
   if (!sim) {
    dynamicLabelsEl.replaceChildren();
@@ -1131,22 +1211,10 @@ export function createCosmicSandbox({
   for (const e of sim.entities) {
    removeImpactRing(e);
    if (e.isOriginal) continue;
-   if (e.dynVisual) {
-    dynamicGroup.remove(e.dynVisual.root);
-    e.dynVisual.dispose();
-    e.dynVisual = null;
-   }
-   if (e.trail) {
-    dynamicGroup.remove(e.trail);
-    e.trail.geometry.dispose();
-    e.trail.material.dispose();
-    e.trail = null;
-   }
-   if (e.labelEl) {
-    e.labelEl.remove();
-    e.labelEl = null;
-   }
+   disposeDynamicEntity(e);
   }
+  sim.entities = sim.entities.filter(e => e.isOriginal);
+  if (Array.isArray(sim.planets)) sim.planets = sim.planets.filter(e => e.isOriginal);
   dynamicLabelsEl.replaceChildren();
  }
 
@@ -1379,6 +1447,7 @@ export function createCosmicSandbox({
   stats.elasticBounces = 0;
   stats.grazingStrips = 0;
   stats.ringsFormed = 0;
+  stats.shredded = 0;
   stats.moonsBorn = 0;
   stats.chthonianStrips = 0;
   stats.spawned = 0;
@@ -1659,6 +1728,10 @@ export function createCosmicSandbox({
      baseCoronaScale.y * scaleMul * oy * (1 + Math.min(0.32, starTidal * 0.08 + (st.flare || 0) * 0.20)),
      baseCoronaScale.z * scaleMul * ox * (1 + Math.min(0.32, starTidal * 0.08 + (st.flare || 0) * 0.20))
     );
+    if (corona.material?.uniforms?.uCenter) corona.material.uniforms.uCenter.value.copy(st.pos);
+    if (corona.material?.uniforms?.uRadii) {
+     corona.material.uniforms.uRadii.value.set(baseStarScale.x * scaleMul * ox, baseStarScale.y * scaleMul * oy, baseStarScale.z * scaleMul * ox);
+    }
    }
    if (halo) {
     halo.visible = true;
@@ -1879,10 +1952,27 @@ export function createCosmicSandbox({
   gridUniforms.uGwAmp.value = gwWave.amp;
   gridUniforms.uPhase.value = simAge;
   gridUniforms.uStrength.value = config.overlays ? 0.94 : (gwWave.active ? 0.65 : 0.12);
+  gridUniforms.uShowHZ.value = config.overlays ? 1.0 : 0.0;
+
+  // Live luminous stars for composite multi-star Habitable Zone band (coupled with Dyson dimming)
+  const litStars = sim.entities
+   .filter(e => e.alive && !e.dimensionState && (e.kind === 'star' || e.kind === 'white-dwarf'))
+   .sort((a, b) => b.mass - a.mass)
+   .slice(0, 4);
+  for (let i = 0; i < 4; i++) {
+   const st = litStars[i];
+   if (st) {
+    const trans = (st.kind === 'star' && typeof wonders !== 'undefined' && wonders) ? wonders.getDysonTransmission(st.id) : 1.0;
+    const effLum = (st.kind === 'white-dwarf' ? 0.35 : (st.mass / STAR_MASS)) * trans;
+    starUniforms[i].set(st.pos.x, st.pos.y, st.pos.z, effLum);
+   } else {
+    starUniforms[i].set(0, 0, 0, 0);
+   }
+  }
 
   if (belt) belt.position.lerp(sim.barycenter, 0.06);
 
-  // Optional Physics Overlays (Roche ring on heaviest BH, barycenter, velocity arrows)
+  // Optional Physics Overlays (Roche ring on heaviest BH, selected planet Hill sphere, barycenter, velocity arrows)
   overlaysGroup.visible = config.overlays;
   if (config.overlays) {
    const topBH = topHeavy.find(e => e.kind === 'bh') || null;
@@ -1896,6 +1986,17 @@ export function createCosmicSandbox({
     captureRing.position.copy(topBH.pos);
     captureRing.scale.setScalar(topBH.radius * 3.1);
    }
+   let showHill = false;
+   if (selectedEntity?.alive && isLightKind(selectedEntity.kind) && selectedEntity.kind !== 'probe') {
+    const selTel = computeOrbitTelemetry(selectedEntity);
+    if (selTel?.hillR && selTel.hillR > selectedEntity.radius * 1.15 && selTel.hillR < 180) {
+     showHill = true;
+     hillSphereRing.position.copy(selectedEntity.pos);
+     hillSphereRing.scale.setScalar(selTel.hillR);
+     hillSphereRing.rotation.y = -simAge * 0.14;
+    }
+   }
+   hillSphereRing.visible = showHill;
    baryLink.visible = topHeavy.length >= 2;
    if (topHeavy.length >= 2) {
     const bArr = baryLink.geometry.attributes.position;
@@ -2045,11 +2146,14 @@ export function createCosmicSandbox({
   const maxBeacons = Math.min(6, edgePool.length);
   const cx = innerWidth * 0.5;
   const cy = innerHeight * 0.5;
-  const padX = 56;
+  const padRight = 56;
+  const inspRect = (inspector && !inspector.hidden && innerWidth > 760) ? inspector.getBoundingClientRect() : null;
+  const padLeft = inspRect && inspRect.width > 0 ? Math.min(innerWidth * 0.42, inspRect.right + 56) : 56;
   const padTop = 68;
   const padBot = 92;
-  const halfW = Math.max(80, cx - padX);
+  const halfW = Math.max(80, Math.min(cx - padRight, innerWidth - cx - padRight));
   const halfH = Math.max(80, cy - Math.max(padTop, padBot));
+  const placedBeacons = [];
 
   for (const { e } of candidates) {
    if (used >= maxBeacons) break;
@@ -2067,8 +2171,14 @@ export function createCosmicSandbox({
    const len = Math.hypot(dx, dy) || 1;
    dx /= len; dy /= len;
    const scale = Math.min(halfW / Math.max(Math.abs(dx), 0.001), halfH / Math.max(Math.abs(dy), 0.001));
-   const px = THREE.MathUtils.clamp(cx + dx * scale, padX, innerWidth - padX);
-   const py = THREE.MathUtils.clamp(cy + dy * scale, padTop, innerHeight - padBot);
+   const px = THREE.MathUtils.clamp(cx + dx * scale, padLeft, innerWidth - padRight);
+   let py = THREE.MathUtils.clamp(cy + dy * scale, padTop, innerHeight - padBot);
+   for (let tries = 0; tries < 6; tries++) {
+    const clash = placedBeacons.find(p => Math.abs(p.x - px) < 96 && Math.abs(p.y - py) < 30);
+    if (!clash) break;
+    py = py + 32 <= innerHeight - padBot ? py + 32 : Math.max(padTop, py - 32);
+   }
+   placedBeacons.push({ x: px, y: py });
    const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
 
    const btn = edgePool[used++];
@@ -2151,6 +2261,7 @@ export function createCosmicSandbox({
  // ==========================================================================
  function setCameraView(preset, immediate = false) {
   if (!active || !sim) return;
+  if (flycam.active) setFlyMode(false);
   const sp = Math.max(1.0, sim.spreadUsed || config.orbitSpread || 1.0);
   const center = (followEntity && followEntity.alive) ? followEntity.pos.clone() : sim.barycenter.clone();
   let targetPos = center.clone();
@@ -2205,6 +2316,7 @@ export function createCosmicSandbox({
 
  function focusEntity(idOrEntity) {
   if (!active || !sim) return false;
+  if (flycam.active) setFlyMode(false);
   const ent = typeof idOrEntity === 'string'
    ? sim.entities.find(e => e.id === idOrEntity && e.alive)
    : (idOrEntity?.alive ? idOrEntity : null);
@@ -2239,6 +2351,7 @@ export function createCosmicSandbox({
    ? sim.entities.find(e => e.id === idOrEntity && e.alive)
    : (idOrEntity.alive ? idOrEntity : null);
   if (!ent) return false;
+  if (flycam.active) setFlyMode(false);
   followEntity = ent;
   followLastPos.copy(ent.pos);
   const standOff = Math.max(ent.radius * 7.5, ent.kind === 'bh' ? 32 : 24);
@@ -2302,7 +2415,7 @@ export function createCosmicSandbox({
    flycam.yaw = Math.atan2(dir.x, dir.z);
    flycam.pitch = Math.asin(THREE.MathUtils.clamp(dir.y, -0.92, 0.92));
    controls.enabled = false;
-   showBanner('🚀 星舰自由巡航已启动', 'WASD/QE 推进 · Shift 曲率加速 · 左键拖屏转向 · Esc 退出巡航', 'info');
+   showBanner('⌖ 星舰自由巡航已启动', 'WASD/QE 推进 · Shift 曲率加速 · 左键拖屏转向 · Esc 退出巡航', 'info');
   } else {
    controls.enabled = true;
   }
@@ -2347,8 +2460,8 @@ export function createCosmicSandbox({
    const spdEl = camBar.querySelector('#sb-fly-speed');
    const nearEl = camBar.querySelector('#sb-fly-nearest');
    if (spdEl) {
-    const spdAu = flycam.vel.length() / 26;
-    spdEl.textContent = warp && spdAu > 0.5 ? `⚡ 曲率 ${spdAu.toFixed(2)} AU/s` : `${spdAu.toFixed(2)} AU/s`;
+    const spdAu = flycam.vel.length() / 31.4;
+    spdEl.textContent = warp && spdAu > 0.4 ? `⌖ 曲率 ${spdAu.toFixed(2)} AU/s` : `${spdAu.toFixed(2)} AU/s`;
    }
    if (nearEl && sim.entities.length) {
     let near = null, bestD = Infinity;
@@ -2357,7 +2470,7 @@ export function createCosmicSandbox({
      const d = camera.position.distanceTo(e.pos) - e.radius;
      if (d < bestD) { bestD = d; near = e; }
     }
-    if (near) nearEl.textContent = `最近：${near.name} (${Math.max(0.01, bestD / 26).toFixed(2)} AU)`;
+    if (near) nearEl.textContent = `最近：${near.name} (${Math.max(0.01, bestD / 31.4).toFixed(2)} AU)`;
    }
    return;
   }
@@ -3304,7 +3417,7 @@ export function createCosmicSandbox({
   }
   drag.target = null;
   drag.pointerId = null;
-  controls.enabled = true;
+  controls.enabled = !flycam.active;
   renderer.domElement.style.cursor = config.tool === 'grab' ? 'grab' : config.tool === 'spawn' ? 'crosshair' : '';
  }
 
@@ -3365,6 +3478,8 @@ export function createCosmicSandbox({
    drag.pointerId = e.pointerId;
    drag.downX = e.clientX;
    drag.downY = e.clientY;
+   spawnDrag.clientX = e.clientX;
+   spawnDrag.clientY = e.clientY;
    drag.lastPos.copy(picked.pos);
    drag.throwVel.copy(picked.vel);
    drag.lastMoveMs = performance.now();
@@ -3392,7 +3507,7 @@ export function createCosmicSandbox({
    flycam.pitch = THREE.MathUtils.clamp(flycam.pitch - dy * 0.0036, -1.35, 1.35);
    return;
   }
-  if (config.tool === 'weapon' && e.target === renderer.domElement && weaponControls.pointerMove(e)) return;
+  if (config.tool === 'weapon' && (e.target === renderer.domElement || e.buttons === 1) && weaponControls.pointerMove(e)) return;
   spawnDrag.clientX = e.clientX;
   spawnDrag.clientY = e.clientY;
 
@@ -3461,7 +3576,7 @@ export function createCosmicSandbox({
     : { stationary: config.spawnMode === 'stationary', retrograde: config.spawnRetrograde };
    spawnDrag.active = false;
    spawnDrag.pointerId = null;
-   controls.enabled = true;
+   controls.enabled = !flycam.active;
    const spawned = spawnBody(config.spawnType, anchor, vel, opts);
    if (spawned) selectEntity(spawned);
    return;
@@ -3512,21 +3627,36 @@ export function createCosmicSandbox({
   const tag = document.activeElement?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.repeat && ['Space', 'KeyH'].includes(e.code)) return;
+  if (e.repeat && ['Space', 'KeyH', 'KeyZ'].includes(e.code)) return;
   if (e.code === 'KeyH') { e.preventDefault(); setHudHidden(!config.hudHidden); return; }
-  if (e.code === 'Escape') { e.preventDefault(); if (flycam.active) setFlyMode(false); closeDockPanels(dock); pairState.pickingTarget = false; setTool('orbit'); selectEntity(null); return; }
+  if (e.code === 'KeyZ' && !e.shiftKey) { e.preventDefault(); rewindSnapshot(); return; }
+  if (e.code === 'Escape') {
+   e.preventDefault();
+   if (pairState.pickingTarget) {
+    pairState.pickingTarget = false;
+    renderer.domElement.style.cursor = config.tool === 'grab' ? 'grab' : config.tool === 'spawn' ? 'crosshair' : '';
+    updateInspectorUI();
+    return;
+   }
+   if (flycam.active) { setFlyMode(false); return; }
+   const hadOpenPanel = config.showScenarios || config.showLaws || dock.dataset.openPanel === 'toys' || config.tool === 'weapon' || config.tool !== 'orbit';
+   closeDockPanels(dock);
+   config.showScenarios = false;
+   config.showLaws = false;
+   const eggPanel = dock.querySelector('#sb-egg-panel');
+   if (eggPanel) eggPanel.hidden = true;
+   const eggBtn = dock.querySelector('#sb-egg-badge');
+   if (eggBtn) eggBtn.setAttribute('aria-expanded', 'false');
+   if (hadOpenPanel) { setTool('orbit'); return; }
+   selectEntity(null);
+   return;
+  }
   if (e.code === 'KeyF' && e.shiftKey) { e.preventDefault(); setFlyMode(!flycam.active); return; }
   if (e.code === 'Digit1') { setTool('orbit'); return; }
   if (e.code === 'Digit2') { setTool('spawn'); return; }
   if (e.code === 'Digit3') { setTool('grab'); return; }
   if (e.code === 'Digit4') { setWeapon('particle'); return; }
   if (e.code === 'Digit5') { setWeapon('foil'); return; }
-  if (e.code === 'Escape' && pairState.pickingTarget) {
-   pairState.pickingTarget = false;
-   renderer.domElement.style.cursor = config.tool === 'grab' ? 'grab' : config.tool === 'spawn' ? 'crosshair' : '';
-   updateInspectorUI();
-   return;
-  }
   keysHeld.add(e.code);
   if (e.code === 'Space') {
    e.preventDefault();
@@ -3548,7 +3678,13 @@ export function createCosmicSandbox({
  window.addEventListener('pointercancel', onPointerUp);
  window.addEventListener('keydown', onKeyDown);
  window.addEventListener('keyup', onKeyUp);
- window.addEventListener('blur', () => keysHeld.clear());
+ window.addEventListener('blur', () => {
+  keysHeld.clear();
+  flycam.dragging = false;
+  if (drag.target) endDrag(false);
+  if (spawnDrag.active) { spawnDrag.active = false; spawnDrag.pointerId = null; }
+  if (active) controls.enabled = !flycam.active;
+ });
 
  // ==========================================================================
  // 14. SANDBOX HUD: EVENT BANNER, TOP-RIGHT CAMERA BAR, INSPECTOR & DOCK
@@ -3623,6 +3759,7 @@ export function createCosmicSandbox({
    selectEntity(nearest);
    focusEntity(nearest.id);
   } else {
+   if (flycam.active) setFlyMode(false);
    followEntity = null;
    const shift = new THREE.Vector3(wx - controls.target.x, 0, wz - controls.target.z);
    camAnim = {
@@ -4066,7 +4203,10 @@ export function createCosmicSandbox({
   inspector.hidden = false;
   inspector.querySelector('#sb-insp-dot').style.background = `#${e.color.getHexString()}`;
   inspector.querySelector('#sb-insp-name').textContent = e.name;
-  inspector.querySelector('#sb-insp-kind').textContent = kindLabel(e);
+  const dysonInfo = (e.kind === 'star' && typeof wonders !== 'undefined' && wonders) ? wonders.getDysonInfo(e.id) : null;
+  inspector.querySelector('#sb-insp-kind').textContent = dysonInfo
+   ? `${kindLabel(e)} · ☉ 戴森集能 ${dysonInfo.capturedPct}%（${dysonInfo.open ? '释放' : '遮蔽'}）`
+   : kindLabel(e);
 
   const tel = computeOrbitTelemetry(e);
   const orbitPill = inspector.querySelector('#sb-insp-orbit-pill');
@@ -4385,6 +4525,7 @@ export function createCosmicSandbox({
   dock.querySelector('#sb-laws-btn').setAttribute('aria-pressed', String(config.showLaws));
   dock.querySelector('#sb-toys-btn').setAttribute('aria-pressed', String(toysOpen));
   dock.querySelector('#sb-scenario-bar').hidden = !config.showScenarios;
+  if (!config.showScenarios) toggleEggPanel(false);
   dock.querySelector('#sb-laws-bar').hidden = !config.showLaws;
   dock.querySelector('#sb-toys-bar').hidden = !toysOpen;
   dock.querySelector('#sb-spawn-bar').hidden = config.tool !== 'spawn' || config.showScenarios || config.showLaws || toysOpen;
@@ -4399,10 +4540,13 @@ export function createCosmicSandbox({
   retroBtn.textContent = config.spawnRetrograde ? '逆行' : '顺行';
   retroBtn.hidden = config.spawnMode === 'stationary';
 
+  const totalNotes = SANDBOX_EGGS.length + SANDBOX_WONDERS_CHALLENGES.length;
+  const doneNotes = unlockedEggs.size + unlockedChallenges.size;
   const eggBadge = dock.querySelector('#sb-egg-badge');
-  eggBadge.textContent = `✦ 彩蛋 ${unlockedEggs.size} / ${SANDBOX_EGGS.length}`;
-  eggBadge.dataset.complete = String(unlockedEggs.size >= SANDBOX_EGGS.length);
-  eggBadge.title = SANDBOX_EGGS.map(eg => `${unlockedEggs.has(eg.id) ? '★' : '☆'} ${eg.title}：${eg.desc}`).join('\n');
+  eggBadge.textContent = `✦ 手记 ${doneNotes} / ${totalNotes}`;
+  eggBadge.dataset.complete = String(doneNotes >= totalNotes);
+  eggBadge.title = '点击展开或收起天文实验手记与隐藏奇观线索';
+  renderEggPanelUI();
 
   const massEl = dock.querySelector('#sb-bh-mass');
   const massNum = dock.querySelector('#sb-bh-mass-num');
@@ -4441,6 +4585,11 @@ export function createCosmicSandbox({
 
   const snapLoadBtn = dock.querySelector('#sb-snap-load');
   snapLoadBtn.disabled = !savedSnapshot;
+  const snapRewindBtn = dock.querySelector('#sb-snap-rewind');
+  if (snapRewindBtn) {
+   snapRewindBtn.disabled = rewindHistory.length === 0;
+   snapRewindBtn.textContent = rewindHistory.length > 0 ? `⟲ 回溯 (${rewindHistory.length})` : '⟲ 回溯';
+  }
 
   const antiBtn = dock.querySelector('[data-phenom="anti-gravity"]');
   if (antiBtn) {
@@ -4531,10 +4680,35 @@ export function createCosmicSandbox({
   dock.dataset.openPanel = open ? 'toys' : '';
   updateDockUI();
  };
+ function renderEggPanelUI() {
+  const panel = dock.querySelector('#sb-egg-panel');
+  if (!panel || panel.hidden) return;
+  const all = [
+   ...SANDBOX_EGGS.map(eg => ({ ...eg, done: unlockedEggs.has(eg.id), kind: 'egg' })),
+   ...SANDBOX_WONDERS_CHALLENGES.map(ch => ({ ...ch, done: unlockedChallenges.has(ch.id), kind: 'challenge' }))
+  ];
+  panel.innerHTML = all.map(item =>
+   `<div class="sb-egg-item" data-done="${item.done}" data-kind="${item.kind}"><span class="sb-egg-mark" aria-hidden="true">${item.done ? '★' : '○'}</span><div class="sb-egg-copy"><strong>${item.title}</strong><small>${item.desc}</small></div></div>`
+  ).join('');
+ }
+
+ function toggleEggPanel(force = null) {
+  const panel = dock.querySelector('#sb-egg-panel');
+  const badge = dock.querySelector('#sb-egg-badge');
+  if (!panel || !badge) return false;
+  const open = force === null ? panel.hidden : !!force;
+  panel.hidden = !open;
+  badge.setAttribute('aria-expanded', String(open));
+  if (open) renderEggPanelUI();
+  return open;
+ }
+
+ dock.querySelector('#sb-egg-badge').onclick = () => toggleEggPanel();
  dock.querySelector('#sb-conservation-btn').onclick = () => setConservation(!config.conservation);
  dock.querySelector('#sb-hud-btn').onclick = () => setHudHidden(!config.hudHidden);
  dock.querySelector('#sb-retro-btn').onclick = () => setSpawnRetrograde(!config.spawnRetrograde);
  dock.querySelector('#sb-breakup-btn').onclick = () => setAllowBreakup(!config.allowBreakup);
+ dock.querySelector('#sb-snap-rewind').onclick = () => rewindSnapshot();
  dock.querySelector('#sb-snap-save').onclick = () => saveSnapshot();
  dock.querySelector('#sb-snap-load').onclick = () => restoreSnapshot();
  dock.querySelector('#sb-snap-export').onclick = () => exportSnapshotJson();
@@ -4779,7 +4953,7 @@ export function createCosmicSandbox({
    spawnDrag.hoverValid = false;
    aimHud.hidden = true;
   }
-  controls.enabled = true;
+  controls.enabled = !flycam.active;
   renderer.domElement.style.cursor = config.tool === 'grab' ? 'grab' : config.tool === 'spawn' ? 'crosshair' : '';
   updateDockUI();
  }
@@ -4907,9 +5081,13 @@ export function createCosmicSandbox({
   updateInspectorUI();
  }
 
- function saveSnapshot(silent = false) {
-  if (!active || !sim) return false;
-  savedSnapshot = {
+ const MAX_REWIND_FRAMES = 8;
+ const rewindHistory = [];
+ let lastRewindStamp = -99;
+
+ function buildSnapshotPayload(includeDust = true) {
+  if (!active || !sim) return null;
+  return {
    config: {
     bhMass: config.bhMass,
     gravityScale: config.gravityScale,
@@ -4926,12 +5104,32 @@ export function createCosmicSandbox({
    simTime, simAge, spawnCounter,
    conservationState: conservation.capture(),
    civilizationState: civilizations.serialize(),
-   eventLog: eventLog.map(event => ({...event})),
+   wondersState: (typeof wonders !== 'undefined' && wonders) ? wonders.capture() : null,
+   eventLog: eventLog.map(event => ({ ...event })),
    tools: {
-    portals: weapons.portals.map(p => ({pos:p.pos.toArray(),normal:p.normal.toArray()})),
-    particles: weapons.particles.map(p => ({pos:p.pos.toArray(),vel:p.vel.toArray(),energy:p.energy,age:p.age}))
+    portals: weapons.portals.map(p => ({
+     pos: p.pos.toArray(),
+     normal: p.normal.toArray(),
+     quaternion: p.quaternion ? [p.quaternion.x, p.quaternion.y, p.quaternion.z, p.quaternion.w] : null,
+     radius: p.radius || 5
+    })),
+    whiteHoles: (weapons.whiteHoles || []).map(w => ({
+     pos: w.pos.toArray(),
+     radius: w.radius || 4.6,
+     strength: w.strength || 420
+    })),
+    particles: weapons.particles.map(p => ({ pos: p.pos.toArray(), vel: p.vel.toArray(), energy: p.energy, age: p.age }))
    },
-   dust: {pos:Array.from(dPos),vel:Array.from(dVel),life:Array.from(dLife),maxLife:Array.from(dMaxLife),heat:Array.from(dHeat)},
+   dust: includeDust ? {
+    pos: Array.from(dPos),
+    vel: Array.from(dVel),
+    col: Array.from(dCol),
+    size: Array.from(dSize),
+    life: Array.from(dLife),
+    maxLife: Array.from(dMaxLife),
+    heat: Array.from(dHeat),
+    kind: Array.from(dKind)
+   } : null,
    entities: sim.entities.map(e => ({
     id: e.id,
     name: e.name,
@@ -4958,6 +5156,7 @@ export function createCosmicSandbox({
     noBreakup: !!e.noBreakup,
     pinned: !!e.pinned,
     isChthonian: !!e.isChthonian,
+    isGasOrIce: !!e.isGasOrIce,
     impactRing: e.impactRing ? {
      color: [...e.impactRing.color],
      heat: e.impactRing.heat,
@@ -4968,12 +5167,62 @@ export function createCosmicSandbox({
     colorHex: `#${e.color.getHexString()}`
    }))
   };
+ }
+
+ function validateSnapshotPayload(snap) {
+  if (!snap || typeof snap !== 'object' || !Array.isArray(snap.entities) || !snap.config || typeof snap.config !== 'object') return false;
+  for (const rec of snap.entities) {
+   if (!rec || typeof rec !== 'object' || typeof rec.id !== 'string') return false;
+   if (!rec.alive) continue;
+   if (!Array.isArray(rec.pos) || rec.pos.length !== 3 || !rec.pos.every(Number.isFinite)) return false;
+   if (!Array.isArray(rec.vel) || rec.vel.length !== 3 || !rec.vel.every(Number.isFinite)) return false;
+   if (!Number.isFinite(rec.mass) || rec.mass <= 0 || !Number.isFinite(rec.radius) || rec.radius <= 0) return false;
+  }
+  return true;
+ }
+
+ function pushRewindPoint(force = false) {
+  if (!active || !sim) return false;
+  const now = performance.now() / 1000;
+  if (!force && now - lastRewindStamp < 1.8) return false;
+  const snap = buildSnapshotPayload(false);
+  if (!snap) return false;
+  rewindHistory.push(snap);
+  if (rewindHistory.length > MAX_REWIND_FRAMES) rewindHistory.shift();
+  lastRewindStamp = now;
+  const btn = dock.querySelector('#sb-snap-rewind');
+  if (btn) {
+   btn.disabled = false;
+   btn.textContent = `⟲ 回溯 (${rewindHistory.length})`;
+  }
+  return true;
+ }
+
+ function rewindSnapshot() {
+  if (!active || !sim || rewindHistory.length === 0) {
+   if (active) showBanner('暂无回溯记录', '黑匣子会在运行期间及重大灾变前自动留存历史状态', 'info');
+   return false;
+  }
+  const prev = rewindHistory.pop();
+  const ok = restoreSnapshot(prev, true);
+  if (ok) {
+   lastRewindStamp = performance.now() / 1000;
+   showBanner('⟲ 黑匣子瞬时回溯', `已回到 T+${(prev.simTime || 0).toFixed(1)}s（剩余 ${rewindHistory.length} 帧可回溯）`, 'reset');
+  }
+  updateDockUI();
+  return ok;
+ }
+
+ function saveSnapshot(silent = false) {
+  const payload = buildSnapshotPayload(true);
+  if (!payload) return false;
+  savedSnapshot = payload;
   if (!silent) {
    try {
     const compact = { ...savedSnapshot, dust: null };
     localStorage.setItem('yaoguang_sandbox_snap_v1', JSON.stringify(compact));
    } catch {}
-   showBanner('📷 阵型快照已保存', `已定格 ${savedSnapshot.entities.filter(x => x.alive).length} 颗天体的坐标、速度与全部物理参数`, 'info');
+   showBanner('◎ 阵型快照已保存', `已定格 ${savedSnapshot.entities.filter(x => x.alive).length} 颗天体的坐标、速度、巨构与全部物理参数`, 'info');
   }
   updateDockUI();
   return true;
@@ -4982,7 +5231,7 @@ export function createCosmicSandbox({
  function exportSnapshotJson() {
   if (!active || !sim) return null;
   saveSnapshot(true);
-  const payload = { version: 1, exportedAt: new Date().toISOString(), snapshot: { ...savedSnapshot, dust: null } };
+  const payload = { version: 2, exportedAt: new Date().toISOString(), snapshot: { ...savedSnapshot, dust: null } };
   const json = JSON.stringify(payload, null, 2);
   try {
    const blob = new Blob([json], { type: 'application/json' });
@@ -4995,7 +5244,7 @@ export function createCosmicSandbox({
    a.remove();
    setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch {}
-  showBanner('⬇ 场景存档已导出', `已导出 ${savedSnapshot.entities.filter(x => x.alive).length} 颗天体的完整 JSON 存档`, 'info');
+  showBanner('↓ 场景存档已导出', `已导出 ${savedSnapshot.entities.filter(x => x.alive).length} 颗天体的完整 JSON 存档`, 'info');
   return json;
  }
 
@@ -5004,13 +5253,19 @@ export function createCosmicSandbox({
   try {
    const parsed = typeof rawText === 'string' ? JSON.parse(rawText) : rawText;
    const snap = parsed?.snapshot || parsed;
-   if (!snap || !Array.isArray(snap.entities) || !snap.config) {
-    showBanner('导入失败', 'JSON 存档格式不合法（缺少 entities 或 config）', 'danger');
+   if (!validateSnapshotPayload(snap)) {
+    showBanner('导入失败', 'JSON 存档格式或天体数值不合法，已保留当前宇宙', 'danger');
     return false;
    }
-   savedSnapshot = snap;
-   const ok = restoreSnapshot(snap, false);
-   if (ok) showBanner('⬆ 场景存档已导入', `成功恢复 ${snap.entities.filter(x => x.alive).length} 颗天体与物理配置`, 'info');
+   const prevUserSlot = savedSnapshot;
+   const ok = restoreSnapshot(snap, true);
+   if (ok) {
+    savedSnapshot = snap;
+    updateDockUI();
+    showBanner('↑ 场景存档已导入', `成功恢复 ${snap.entities.filter(x => x.alive).length} 颗天体与物理配置`, 'info');
+   } else {
+    savedSnapshot = prevUserSlot;
+   }
    return ok;
   } catch {
    showBanner('导入失败', 'JSON 解析出错，请检查存档文件', 'danger');
@@ -5019,8 +5274,8 @@ export function createCosmicSandbox({
  }
 
  function restoreSnapshot(privateSnapshot = null, silent = false) {
-  if (!active || !(privateSnapshot || savedSnapshot)) return false;
   const snap = privateSnapshot || savedSnapshot;
+  if (!active || !validateSnapshotPayload(snap)) return false;
   Object.assign(config, snap.config);
   initSimulation(lastSimTimeFromHost, snap.spreadUsed);
 
@@ -5038,18 +5293,24 @@ export function createCosmicSandbox({
    ent.status = rec.status;
    ent.mass = rec.mass;
    ent.radius = rec.radius;
-   ent.targetRadius = rec.targetRadius;
+   ent.targetRadius = rec.targetRadius ?? rec.radius;
    ent.pos.set(...rec.pos);
    ent.prevPos.copy(ent.pos);
    ent.vel.set(...rec.vel);
-   ent.spinRate = rec.spinRate;
-   ent.spinAngle = rec.spinAngle;
-   ent.temperature = rec.temperature;
-   ent.lavaHeat = rec.lavaHeat;
-   ent.mergedCount = rec.mergedCount;
-   ent.noBreakup = rec.noBreakup;
-   ent.pinned = rec.pinned;
+   ent.spinRate = rec.spinRate ?? 0;
+   ent.spinAngle = rec.spinAngle ?? 0;
+   ent.temperature = rec.temperature ?? 280;
+   ent.lavaHeat = rec.lavaHeat ?? 0;
+   ent.mergedCount = rec.mergedCount ?? 0;
+   ent.noBreakup = !!rec.noBreakup;
+   ent.pinned = !!rec.pinned;
    ent.isChthonian = !!rec.isChthonian;
+   if (rec.isGasOrIce !== undefined) ent.isGasOrIce = !!rec.isGasOrIce;
+   if (ent.isChthonian) {
+    ent.isGasOrIce = false;
+    if (ent.body?.clouds) ent.body.clouds.visible = false;
+    if (ent.body?.ring) ent.body.ring.visible = false;
+   }
    ent.storedThermal = rec.storedThermal; ent.bindingEnergy = rec.bindingEnergy; ent.tempHold = rec.tempHold || 0;
    if (rec.impactRing) attachOrBoostDebrisRing(ent, { ...rec.impactRing, silent: true });
    ent.baseSpeed = ent.vel.length();
@@ -5072,11 +5333,17 @@ export function createCosmicSandbox({
     colorHex: rec.colorHex, seed: rec.seed, ecology: rec.ecology
    });
    if (ent) {
-    ent.targetRadius = rec.targetRadius;
-    ent.spinAngle = rec.spinAngle;
-    ent.lavaHeat = rec.lavaHeat;
-    ent.mergedCount = rec.mergedCount;
+    ent.targetRadius = rec.targetRadius ?? rec.radius;
+    ent.spinAngle = rec.spinAngle ?? 0;
+    ent.lavaHeat = rec.lavaHeat ?? 0;
+    ent.mergedCount = rec.mergedCount ?? 0;
     ent.isChthonian = !!rec.isChthonian;
+    if (rec.isGasOrIce !== undefined) ent.isGasOrIce = !!rec.isGasOrIce;
+    if (ent.isChthonian) {
+     ent.isGasOrIce = false;
+     if (ent.dynVisual?.clouds) ent.dynVisual.clouds.visible = false;
+     if (ent.dynVisual?.ring) ent.dynVisual.ring.visible = false;
+    }
     ent.storedThermal = rec.storedThermal; ent.bindingEnergy = rec.bindingEnergy; ent.tempHold = rec.tempHold || 0;
     if (rec.impactRing) attachOrBoostDebrisRing(ent, { ...rec.impactRing, silent: true });
    }
@@ -5087,16 +5354,58 @@ export function createCosmicSandbox({
   updateDockUI();
   updateInspectorUI();
   simTime = snap.simTime ?? simTime; simAge = snap.simAge ?? simAge; spawnCounter = snap.spawnCounter ?? spawnCounter;
-  if (snap.conservationState) conservation.restore(snap.conservationState);
-  if (snap.civilizationState) civilizations.restore(snap.civilizationState, sim.entities);
-  if (snap.dust) { dPos.set(snap.dust.pos); dVel.set(snap.dust.vel); dLife.set(snap.dust.life); dMaxLife.set(snap.dust.maxLife); dHeat.set(snap.dust.heat); }
-  for (const portal of snap.tools?.portals || []) weapons.placePortal(new THREE.Vector3(...portal.pos),new THREE.Vector3(...portal.normal));
-  for (const particle of snap.tools?.particles || []) {
-   weapons.launchParticle(new THREE.Vector3(...particle.pos),new THREE.Vector3(...particle.pos).add(new THREE.Vector3(...particle.vel)),{energy:particle.energy});
-   const p=weapons.particles.at(-1);p.vel.set(...particle.vel);p.age=particle.age;
+  if (snap.conservationState) {
+   try { conservation.restore(snap.conservationState); } catch { conservation.reset(); }
   }
-  eventLog.splice(0,eventLog.length,...(snap.eventLog || []));renderEventLogUI();
-  applyVisualPoses(0);remnantDisplay.update();
+  if (snap.civilizationState) civilizations.restore(snap.civilizationState, sim.entities);
+  if (snap.wondersState && typeof wonders !== 'undefined' && wonders) {
+   wonders.restore(snap.wondersState, sim.entities);
+  }
+  if (snap.dust && Array.isArray(snap.dust.pos)) {
+   dPos.set(snap.dust.pos);
+   dVel.set(snap.dust.vel);
+   if (snap.dust.col) dCol.set(snap.dust.col);
+   if (snap.dust.size) dSize.set(snap.dust.size);
+   dLife.set(snap.dust.life);
+   dMaxLife.set(snap.dust.maxLife);
+   dHeat.set(snap.dust.heat);
+   if (snap.dust.kind) dKind.set(snap.dust.kind);
+   dPosAttr.needsUpdate = true;
+   dColAttr.needsUpdate = true;
+   dSizeAttr.needsUpdate = true;
+   dLifeAttr.needsUpdate = true;
+   dHeatAttr.needsUpdate = true;
+   let aliveDust = 0;
+   for (let i = 0; i < MAX_DEBRIS; i++) if (dLife[i] > 0) aliveDust++;
+   activeDebrisCount = aliveDust;
+  }
+  for (const portal of snap.tools?.portals || []) {
+   if (!Array.isArray(portal.pos) || !Array.isArray(portal.normal)) continue;
+   const q = Array.isArray(portal.quaternion) && portal.quaternion.length === 4
+    ? new THREE.Quaternion(...portal.quaternion)
+    : null;
+   weapons.placePortal(new THREE.Vector3(...portal.pos), new THREE.Vector3(...portal.normal), {
+    radius: Number.isFinite(portal.radius) && portal.radius > 0 ? portal.radius : 5,
+    quaternion: q,
+    silent: true
+   });
+  }
+  for (const wh of snap.tools?.whiteHoles || []) {
+   if (!Array.isArray(wh.pos) || wh.pos.length !== 3) continue;
+   weapons.placeWhiteHole(new THREE.Vector3(...wh.pos), {
+    radius: Number.isFinite(wh.radius) && wh.radius > 0 ? wh.radius : 4.6,
+    strength: Number.isFinite(wh.strength) ? wh.strength : 420,
+    silent: true
+   });
+  }
+  for (const particle of snap.tools?.particles || []) {
+   if (!Array.isArray(particle.pos) || !Array.isArray(particle.vel)) continue;
+   weapons.launchParticle(new THREE.Vector3(...particle.pos), new THREE.Vector3(...particle.pos).add(new THREE.Vector3(...particle.vel)), { energy: particle.energy });
+   const p = weapons.particles.at(-1);
+   if (p) { p.vel.set(...particle.vel); p.age = particle.age || 0; }
+  }
+  eventLog.splice(0, eventLog.length, ...(snap.eventLog || [])); renderEventLogUI();
+  applyVisualPoses(0); remnantDisplay.update();
   if (!silent) showBanner('↺ 已回滚阵型快照', `恢复 ${sim.entities.filter(e => e.alive).length} 颗天体与物理法则状态`, 'reset');
   return true;
  }
@@ -5248,7 +5557,7 @@ export function createCosmicSandbox({
    const safeR = Math.max(82, 96 * Math.max(1, (config.orbitSpread || 1) * 0.56));
    e.pos.set(attr.pos.x + dirX * safeR, attr.pos.y, attr.pos.z + dirZ * safeR);
    e.prevPos.copy(e.pos);
-   if (e.trailHistory) e.trailHistory.length = 0;
+   resetTrailHistory(e);
   }
   e.vel.copy(circularVelocityAround(e.pos, attr, e.kind, retrograde));
   e.baseSpeed = e.vel.length();
@@ -5419,10 +5728,12 @@ export function createCosmicSandbox({
 
  function reset(hostSimTime = lastSimTimeFromHost) {
   if (!active) return;
+  if (sim && (simTime > 0.4 || sim.entities.some(e => !e.isOriginal && e.alive))) pushRewindPoint(true);
   if (flycam.active) setFlyMode(false);
   endDrag(false);
   spawnDrag.active = false;
   previewMarker.visible = false;
+  config.scenario = 'default';
   initSimulation(hostSimTime);
  }
 
@@ -5461,6 +5772,8 @@ export function createCosmicSandbox({
    corona.visible = true;
    corona.position.set(0, 0, 0);
    corona.scale.copy(baseCoronaScale);
+   if (corona.material?.uniforms?.uCenter) corona.material.uniforms.uCenter.value.set(0, 0, 0);
+   if (corona.material?.uniforms?.uRadii) corona.material.uniforms.uRadii.value.copy(baseStarScale);
   }
   if (halo) {
    halo.visible = true;
@@ -5475,6 +5788,14 @@ export function createCosmicSandbox({
  function exit() {
   if (!active) return;
   if (flycam.active) setFlyMode(false);
+  if (typeof audio !== 'undefined' && audio) {
+   audio.setEnabled(false);
+   if (audioBtn) {
+    audioBtn.setAttribute('aria-pressed', 'false');
+    audioBtn.textContent = '♪ 音效';
+   }
+  }
+  rewindHistory.length = 0;
   endDrag(false);
   spawnDrag.active = false;
   previewMarker.visible = false;
@@ -5488,6 +5809,7 @@ export function createCosmicSandbox({
   weaponControls.reset(); weapons.reset(); strikes.reset(); civilizations.reset(); if (typeof wonders !== 'undefined' && wonders) wonders.reset();
   root.visible = false;
   rocheVeil.visible = false;
+  hillSphereRing.visible = false;
   hoverRing.visible = false;
   selectRing.visible = false;
   spawnGhostRing.visible = false;
@@ -5499,12 +5821,21 @@ export function createCosmicSandbox({
   pairPreviewLine.visible = false;
   pairState.pickingTarget = false;
   aimHud.hidden = true;
+  closeDockPanels(dock);
+  toggleEggPanel(false);
+  config.tool = 'orbit';
   config.showScenarios = false;
   config.showLaws = false;
+  config.bhMass = baseBhMass;
   config.gravityScale = 1.0;
+  config.planetGravityBoost = 3.0;
+  config.orbitSpread = DEFAULT_ORBIT_SPREAD;
+  config.timeScale = 1.0;
   config.drag = 0;
   config.collisionMode = 'realistic';
   config.allowBreakup = true;
+  config.conservation = false;
+  config.overlays = false;
   config.scenario = 'default';
   dock.hidden = true;
   camBar.hidden = true;
@@ -5605,6 +5936,13 @@ export function createCosmicSandbox({
    sim.bh.radius = baseBhRadius * bhVisualScale(sim.bh.mass);
   }
 
+  // Sync Dyson dimming onto live stars before lighting update
+  if (typeof wonders !== 'undefined' && wonders) {
+   for (const e of sim.entities) {
+    if (e.alive && e.kind === 'star') e.dysonTransmission = wonders.getDysonTransmission(e.id);
+    else if (e.dysonTransmission !== undefined) e.dysonTransmission = 1.0;
+   }
+  }
   bodyFactory.updateLighting(sim.entities, { referencePosition: controls.target });
   applyVisualPoses(dtReal);
   if (framePositions) for (const e of [...sim.entities,...conservation.fragments]) if (framePositions.has(e)) { if (!e.prevPos) e.prevPos = new THREE.Vector3(); e.prevPos.copy(framePositions.get(e)); }
@@ -5617,6 +5955,23 @@ export function createCosmicSandbox({
   weaponControls.update();
   remnantDisplay.update();
   updateCameraMotion(dtReal);
+
+  // Periodic black-box rewind checkpoint, dead dynamic entity GC & new wonder eggs
+  if (dtSim > 0 && performance.now() / 1000 - lastRewindStamp >= 4.5) pushRewindPoint(false);
+  if (telemetryTick % 30 === 0) {
+   gcDeadDynamicEntities();
+   if (!unlockedChallenges.has('dyson-ice-age') && typeof wonders !== 'undefined' && wonders) {
+    const ws = wonders.getState();
+    if (ws.dysonSwarms.some(d => d.progress >= 0.85 && !d.open)) {
+     const chilled = sim.entities.find(e => e.alive && e.kind === 'planet' && (e.temperature || 280) <= 180);
+     if (chilled) unlockEgg('dyson-ice-age', `戴森云遮蔽星光，${chilled.name} 降至 ${Math.round(chilled.temperature)} K 步入戴森冰河！`);
+    }
+   }
+   if (!unlockedChallenges.has('night-lights')) {
+    const civWorld = sim.entities.find(e => e.alive && (e.civilizationLevel || 0) >= 0.45);
+    if (civWorld) unlockEgg('night-lights', `${civWorld.name} 在恒星宜居带内演化出可见的夜面文明微光！`);
+   }
+  }
 
   const mainBH = sim.bh?.alive ? sim.bh : sim.entities.find(e => e.alive && e.kind === 'bh');
   if (mainBH) {
@@ -5664,6 +6019,9 @@ export function createCosmicSandbox({
     slingshots: 0,
     spinBreakups: 0,
     elasticBounces: 0,
+    ringsFormed: 0,
+    shredded: 0,
+    rewindDepth: 0,
     spawned: 0,
     activeDebris: 0,
     bhFlare: 0,
@@ -5715,6 +6073,8 @@ export function createCosmicSandbox({
    elasticBounces: stats.elasticBounces,
    grazingStrips: stats.grazingStrips,
    ringsFormed: stats.ringsFormed,
+   shredded: stats.shredded,
+   rewindDepth: rewindHistory.length,
    moonsBorn: stats.moonsBorn,
    chthonianStrips: stats.chthonianStrips,
    eventLogCount: eventLog.length,
@@ -5733,6 +6093,9 @@ export function createCosmicSandbox({
    unlockedEggs: [...unlockedEggs],
    eggCount: unlockedEggs.size,
    totalEggs: SANDBOX_EGGS.length,
+   unlockedChallenges: [...unlockedChallenges],
+   challengeCount: unlockedChallenges.size,
+   totalChallenges: SANDBOX_WONDERS_CHALLENGES.length,
    threeBodyActive,
    antiGravityActive: config.gravityScale < 0,
    activeDebris: activeDebrisCount,
@@ -5830,7 +6193,7 @@ export function createCosmicSandbox({
   if(e.impactRing?.mesh)list.push(e.impactRing.mesh);
   return list.filter(Boolean);
  }
- function capturePrivate() { const userSlot=savedSnapshot;saveSnapshot(true);const point=savedSnapshot;savedSnapshot=userSlot;return point; }
+ function capturePrivate() { return buildSnapshotPayload(true); }
  const audio=createSandboxAudio();
  const audioBtn=dock.querySelector('#sb-audio-btn');
  if(audioBtn){
@@ -5895,6 +6258,7 @@ export function createCosmicSandbox({
  const weaponControls=createWeaponControls({THREE,parent:root,camera,canvas:renderer.domElement,pickEntity:pickSandboxEntity,rayToPlane,
   getTilt:()=>Number(dock.querySelector('#sb-foil-tilt').value),
   getChronoMode:()=>chronoMode,
+  getDysonInfo:id=>wonders.getDysonInfo(id),
   launchParticle:(from,to,opts)=>{audio.play('particle',opts?.energy||1);return weapons.launchParticle(from,to,opts);},
   placeFoil:(pos,opts)=>{audio.play('foil',1);return weapons.placeFoil(pos,opts);},
   placePortal:(pos,n,opts)=>{audio.play('wormhole',.9);return weapons.placePortal(pos,n,opts);},
@@ -5916,18 +6280,18 @@ export function createCosmicSandbox({
     p.slingshotTracked = true;
     p.baseSpeed = Math.max(vel.length(), 1.2);
     audio.play('particle', 0.65);
-    announceEvent('🛸 引力弹弓发射', `${p.name} 以 ${Math.round(vel.length() * 6.5)} km/s 射入引力井！`, 'slingshot', 0, p.id);
+    announceEvent('⌖ 引力弹弓发射', `${p.name} 以 ${Math.round(vel.length() * 6.5)} km/s 射入引力井！`, 'slingshot', 0, p.id);
    }
    return p;
   },
   onLaunch:()=>triggerBulletTime(.16,.35)});
  function setWeapon(weapon) {
   if(!['particle','foil','wormhole','whitehole','dyson','chrono','slingshot'].includes(weapon))return;
-  closeDockPanels(dock);endDrag(false);spawnDrag.active=false;spawnDrag.hoverValid=false;aimHud.hidden=true;
+  closeDockPanels(dock);config.showScenarios=false;config.showLaws=false;endDrag(false);spawnDrag.active=false;spawnDrag.hoverValid=false;aimHud.hidden=true;
   config.tool='weapon';selectEntity(null);controls.enabled=!flycam.active;weaponControls.select(weapon);updateDockUI();
  }
  dock.querySelectorAll('[data-weapon]').forEach(button=>button.onclick=()=>setWeapon(button.dataset.weapon));
- dock.querySelector('#sb-restore-dimensions').onclick=()=>{ weapons.restoreDimensions(); wonders.reset(); };
+ dock.querySelector('#sb-restore-dimensions').onclick=()=>{ weapons.restoreDimensions(); wonders.clearChronoFields(); };
 
  // Hydrate last saved snapshot from localStorage if available
  try {
@@ -5942,6 +6306,13 @@ export function createCosmicSandbox({
   MAX_DEBRIS, THREE, announceEvent, applyBlastImpulse, attachOrBoostDebrisRing, baseBhRadius, bhVisualScale, computeAccelerations, condenseImpactMoonlet, config, criticalSpinFor, dColAttr, dHeat, dHeatAttr, dLife, dLifeAttr, dMaxLife, dPos, dPosAttr, dSizeAttr, dVel, drag, equilibriumTempAt, followBody, gUnit, hideEntityVisual, conservation, isCompactKind, isLightKind, pairCooldowns, rand, rocheRadiusFor, segmentMinDistSq, selectEntity, singularityDef, spawnDebris, spawnShockwave, spawnSingleEntity, stats, stellarRocheRadius, stripToChthonianCore, syncBhMassSliderBounds, triggerBulletTime, triggerGravityWave, triggerPhenomenon, typeCounters, unlockEgg, unlockedEggs, vA, vB, vC, vD, vUp,
   chronoScaleAt: pos => wonders.timeScaleAt(pos),
   hasChronoFields: () => wonders.hasChronoFields(),
+  onBeforeCataclysm: () => pushRewindPoint(false),
+  onPulsarBeamHit: (ns, target, intensity) => {
+   audio.play('pulsar-beam', Math.min(1.2, 0.6 + intensity));
+   civilizations.notifyDisaster(target, { reason: '脉冲星相对论喷流扫射', instant: false });
+   announceEvent('✦ 脉冲星喷流扫射', `${ns.name} 相对论双极束流扫过 ${target.name}，表面骤热并受辐射压偏移`, 'tde', 0, target.id);
+   unlockEgg('pulsar-beam', `${ns.name} 的相对论双极喷流扫过了 ${target.name}！`);
+  },
   get active(){return active;}, set active(value){active=value;},
   get activeDebrisCount(){return activeDebrisCount;}, set activeDebrisCount(value){activeDebrisCount=value;},
   get bloomSurge(){return bloomSurge;}, set bloomSurge(value){bloomSurge=value;},
@@ -5991,6 +6362,7 @@ export function createCosmicSandbox({
   get selectedId() { return selectedEntity?.id || null; },
   get scenario() { return config.scenario; },
   get unlockedEggs() { return [...unlockedEggs]; },
+  get unlockedChallenges() { return [...unlockedChallenges]; },
   isPlanetAlive(id) {
    if (!active || !sim) return true;
    const p = sim.entities.find(x => x.id === id);
@@ -6016,8 +6388,11 @@ export function createCosmicSandbox({
   setFlyMode,
   exportSnapshotJson,
   importSnapshotJson,
+  rewind: rewindSnapshot,
+  getRewindDepth: () => rewindHistory.length,
+  toggleEggPanel,
   getWondersState: () => wonders.getState(),
-  restoreDimensions: () => { weapons.restoreDimensions(); wonders.reset(); },
+  restoreDimensions: () => { weapons.restoreDimensions(); wonders.clearChronoFields(); },
   setSpawnType,
   setSpawnMode,
   setSpawnRetrograde,
